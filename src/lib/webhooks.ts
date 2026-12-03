@@ -5,6 +5,7 @@ import { after } from "next/server";
 import { and, asc, count, desc, eq, lte } from "drizzle-orm";
 import { getDb } from "@/db";
 import { profiles, webhookDeliveries, webhooks } from "@/db/schema";
+import { getKeyId, resolveKeyId } from "./crypto";
 import { signWebhookPayload } from "./webhookSignature";
 import {
   matchesFilters,
@@ -161,11 +162,13 @@ export async function assertSafeWebhookUrl(raw: string): Promise<URL> {
 
 export async function createWebhook(input: {
   ownerPubkey: string;
+  ownerKeyId?: string;
   url: string;
   filters: unknown;
   description?: string | null;
 }): Promise<WebhookRow & { filtersObject: NormalizedWebhookFilters }> {
-  const ownerPubkey = input.ownerPubkey.trim().toLowerCase();
+  const ownerPubkey = input.ownerPubkey.trim();
+  const ownerKeyId = (input.ownerKeyId || getKeyId(ownerPubkey)).trim().toLowerCase();
   const url = (await assertSafeWebhookUrl(input.url)).toString();
   const filters = normalizeFilters(input.filters);
   const db = getDb();
@@ -173,7 +176,7 @@ export async function createWebhook(input: {
   const [{ value: existing }] = await db
     .select({ value: count() })
     .from(webhooks)
-    .where(eq(webhooks.ownerPubkey, ownerPubkey));
+    .where(eq(webhooks.ownerKeyId, ownerKeyId));
 
   if (Number(existing) >= MAX_WEBHOOKS_PER_OWNER) {
     throw new Error(`Each key can register at most ${MAX_WEBHOOKS_PER_OWNER} webhooks`);
@@ -184,6 +187,7 @@ export async function createWebhook(input: {
     .insert(webhooks)
     .values({
       id: randomUUID(),
+      ownerKeyId,
       ownerPubkey,
       url,
       secret: `whsec_${randomBytes(24).toString("hex")}`,
@@ -217,12 +221,13 @@ export function serializeWebhook(webhook: WebhookRow, includeSecret = false) {
   };
 }
 
-export async function listWebhooks(ownerPubkey: string): Promise<WebhookRow[]> {
-  const owner = ownerPubkey.trim().toLowerCase();
+export async function listWebhooks(ownerKeyIdOrPubkey: string): Promise<WebhookRow[]> {
+  const ownerKeyId =
+    resolveKeyId(ownerKeyIdOrPubkey) ?? ownerKeyIdOrPubkey.trim().toLowerCase();
   return getDb()
     .select()
     .from(webhooks)
-    .where(eq(webhooks.ownerPubkey, owner))
+    .where(eq(webhooks.ownerKeyId, ownerKeyId))
     .orderBy(desc(webhooks.createdAt))
     .limit(50);
 }
@@ -239,11 +244,13 @@ export async function getWebhook(webhookId: string): Promise<WebhookRow | null> 
 
 export async function getWebhookForOwner(
   webhookId: string,
-  ownerPubkey: string
+  ownerKeyIdOrPubkey: string
 ): Promise<WebhookRow | null> {
   const webhook = await getWebhook(webhookId);
   if (!webhook) return null;
-  if (webhook.ownerPubkey.toLowerCase() !== ownerPubkey.trim().toLowerCase()) {
+  const ownerKeyId =
+    resolveKeyId(ownerKeyIdOrPubkey) ?? ownerKeyIdOrPubkey.trim().toLowerCase();
+  if (webhook.ownerKeyId.toLowerCase() !== ownerKeyId) {
     return null;
   }
   return webhook;
@@ -251,7 +258,7 @@ export async function getWebhookForOwner(
 
 export async function updateWebhook(
   webhookId: string,
-  ownerPubkey: string,
+  ownerKeyIdOrPubkey: string,
   patch: {
     url?: string;
     filters?: unknown;
@@ -259,7 +266,7 @@ export async function updateWebhook(
     active?: boolean;
   }
 ): Promise<WebhookRow> {
-  const webhook = await getWebhookForOwner(webhookId, ownerPubkey);
+  const webhook = await getWebhookForOwner(webhookId, ownerKeyIdOrPubkey);
   if (!webhook) throw new Error("Webhook not found");
 
   const data: Partial<typeof webhooks.$inferInsert> = { updatedAt: Date.now() };
@@ -292,9 +299,9 @@ export async function updateWebhook(
 
 export async function deleteWebhook(
   webhookId: string,
-  ownerPubkey: string
+  ownerKeyIdOrPubkey: string
 ): Promise<void> {
-  const webhook = await getWebhookForOwner(webhookId, ownerPubkey);
+  const webhook = await getWebhookForOwner(webhookId, ownerKeyIdOrPubkey);
   if (!webhook) throw new Error("Webhook not found");
 
   await getDb().transaction(async (tx) => {
@@ -307,10 +314,10 @@ export async function deleteWebhook(
 
 export async function listDeliveries(
   webhookId: string,
-  ownerPubkey: string,
+  ownerKeyIdOrPubkey: string,
   limit = 25
 ): Promise<DeliveryRow[]> {
-  const webhook = await getWebhookForOwner(webhookId, ownerPubkey);
+  const webhook = await getWebhookForOwner(webhookId, ownerKeyIdOrPubkey);
   if (!webhook) throw new Error("Webhook not found");
 
   return getDb()
@@ -345,7 +352,7 @@ function createDeliveryTransition(
   return {
     id: deliveryId,
     webhookId: webhook.id,
-    ownerPubkey: webhook.ownerPubkey,
+    ownerKeyId: webhook.ownerKeyId,
     event: event.type,
     payload: JSON.stringify({
       id: `evt_${deliveryId}`,
@@ -386,14 +393,18 @@ export async function emitEvent(
       event.data.post.url = `${origin}/post/${event.data.post.id}`;
     }
     if (event.data.profile && origin && !event.data.profile.url) {
-      event.data.profile.url = `${origin}/u/${event.data.profile.pubkey}`;
+      event.data.profile.url = `${origin}/u/${event.data.profile.keyId}`;
     }
 
-    if (event.data.post && !event.data.post.profile && event.data.post.authorPubkey) {
+    const postAuthorKeyId =
+      resolveKeyId(event.data.post?.authorKeyId) ||
+      resolveKeyId(event.data.post?.authorPubkey);
+
+    if (event.data.post && !event.data.post.profile && postAuthorKeyId) {
       const [profile] = await getDb()
         .select()
         .from(profiles)
-        .where(eq(profiles.pubkey, event.data.post.authorPubkey.toLowerCase()))
+        .where(eq(profiles.keyId, postAuthorKeyId))
         .limit(1);
       if (profile) {
         event.data.post.profile = {
@@ -412,8 +423,6 @@ export async function emitEvent(
 
     const matched = candidates.filter((webhook) => {
       try {
-        // Normalize on read so filters created before newer fields were added
-        // (e.g. mentions) keep matching instead of silently failing.
         return matchesFilters(normalizeFilters(webhook.filters), event);
       } catch {
         return false;
@@ -442,9 +451,9 @@ export async function emitEvent(
 /** Send a test event and wait for the delivery result. */
 export async function sendTestEvent(
   webhookId: string,
-  ownerPubkey: string
+  ownerKeyIdOrPubkey: string
 ): Promise<DeliveryResult> {
-  const webhook = await getWebhookForOwner(webhookId, ownerPubkey);
+  const webhook = await getWebhookForOwner(webhookId, ownerKeyIdOrPubkey);
   if (!webhook) throw new Error("Webhook not found");
 
   const delivery = await enqueueDelivery(webhook, {

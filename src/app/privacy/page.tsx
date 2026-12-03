@@ -55,10 +55,11 @@ export default function PrivacyPage() {
             2. Cryptographic Keys &amp; Local Storage
           </h2>
           <p>
-            When you visit Written, an Ed25519 cryptographic keypair is
-            generated locally in your browser and stored in your device&apos;s
-            localStorage. Your private key never leaves your device; export a
-            backup from Settings and store it somewhere safe.
+            When you visit Written, a hybrid post-quantum cryptographic keypair
+            (Ed25519 + ML-DSA-65) is generated locally in your browser and
+            stored in your device&apos;s localStorage. Your private key never
+            leaves your device; export a backup from Settings and store it
+            somewhere safe.
           </p>
         </section>
 
@@ -75,8 +76,9 @@ export default function PrivacyPage() {
               <strong className="text-black dark:text-white">
                 Public posts, profiles, votes &amp; stances:
               </strong>{" "}
-              All messages (whether signed by an Ed25519 public key or submitted
-              anonymously), public key <code className="font-mono">profiles</code>,{" "}
+              All messages (whether signed by a hybrid post-quantum public key
+              or submitted anonymously), public key{" "}
+              <code className="font-mono">profiles</code>,{" "}
               <code className="font-mono">votes</code>, and{" "}
               <code className="font-mono">stances</code> are stored in our
               database and publicly accessible.
@@ -118,7 +120,8 @@ export default function PrivacyPage() {
           </p>
           <p>
             Written uses browser localStorage strictly for essential operational
-            purposes (saving your Ed25519 keypair and visual theme preference).
+            purposes (saving your hybrid post-quantum keypair and visual theme
+            preference).
             We do not use third-party tracking pixels or behavioral ad trackers.
           </p>
         </section>

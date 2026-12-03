@@ -44,7 +44,7 @@ export default function HomePage() {
 
   // Polling feed backed by PostgreSQL.
   const { posts: rawPosts, isLoading, error, refresh } = useFeed(activeTag, {
-    viewer: keypair?.publicKey || null,
+    viewer: keypair?.keyId || null,
     rank: rankMode,
   });
 

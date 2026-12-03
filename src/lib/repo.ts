@@ -31,7 +31,10 @@ import {
   buildStanceCanonicalMessage,
   buildVoteCanonicalMessage,
   extractHashtags,
+  getKeyId,
   isValidPubkey,
+  isValidSignature,
+  resolveKeyId,
   verifyPayload,
 } from "./crypto";
 import { extractMentions } from "./mentions";
@@ -44,6 +47,7 @@ import {
 export interface PostDTO {
   id: string;
   content: string;
+  authorKeyId: string | null;
   authorPubkey: string | null;
   signature: string | null;
   signed: boolean;
@@ -67,12 +71,13 @@ export interface PostDTO {
   supportCount?: number;
   objectCount?: number;
   viewerStance?: "support" | "object" | null;
-  supporters?: Array<{ pubkey: string; name: string | null }>;
-  objectors?: Array<{ pubkey: string; name: string | null }>;
+  supporters?: Array<{ keyId: string; name: string | null }>;
+  objectors?: Array<{ keyId: string; name: string | null }>;
 }
 
 export interface ProfileDTO {
   id: string;
+  keyId: string;
   pubkey: string;
   name: string;
   bio: string | null;
@@ -174,6 +179,7 @@ function toPostDTO(
   return {
     id: row.id,
     content: row.content,
+    authorKeyId: row.authorKeyId ?? null,
     authorPubkey: row.authorPubkey ?? null,
     signature: row.signature ?? null,
     signed: Boolean(row.signed),
@@ -190,7 +196,8 @@ function toPostDTO(
 
 function toProfileRecord(row: ProfileRow): ProfileDTO {
   return {
-    id: row.pubkey,
+    id: row.keyId,
+    keyId: row.keyId,
     pubkey: row.pubkey,
     name: row.name,
     bio: row.bio ?? null,
@@ -199,17 +206,17 @@ function toProfileRecord(row: ProfileRow): ProfileDTO {
   };
 }
 
-async function profilesByPubkeys(
-  pubkeys: Array<string | null | undefined>
+async function profilesByKeyIds(
+  keyIds: Array<string | null | undefined>
 ): Promise<Map<string, ProfileRow>> {
-  const unique = [...new Set(pubkeys.filter((key): key is string => Boolean(key)))];
+  const unique = [...new Set(keyIds.filter((key): key is string => Boolean(key)))];
   if (!unique.length) return new Map();
 
   const rows = await getDb()
     .select()
     .from(profiles)
-    .where(inArray(profiles.pubkey, unique));
-  return new Map(rows.map((row) => [row.pubkey, row]));
+    .where(inArray(profiles.keyId, unique));
+  return new Map(rows.map((row) => [row.keyId, row]));
 }
 
 async function replyCountsFor(postIds: string[]): Promise<Map<string, number>> {
@@ -229,11 +236,10 @@ async function replyCountsFor(postIds: string[]): Promise<Map<string, number>> {
 
 async function viewerVotesFor(
   postIds: string[],
-  viewerPubkey?: string | null
+  viewerKeyId?: string | null
 ): Promise<Map<string, 1 | -1 | 0>> {
   const result = new Map<string, 1 | -1 | 0>();
-  const cleanViewer =
-    viewerPubkey && isValidPubkey(viewerPubkey) ? viewerPubkey.trim().toLowerCase() : null;
+  const cleanViewer = resolveKeyId(viewerKeyId);
   if (!postIds.length || !cleanViewer) return result;
 
   try {
@@ -243,7 +249,7 @@ async function viewerVotesFor(
         value: votes.value,
       })
       .from(votes)
-      .where(and(inArray(votes.postId, postIds), eq(votes.voterPubkey, cleanViewer)));
+      .where(and(inArray(votes.postId, postIds), eq(votes.voterKeyId, cleanViewer)));
 
     for (const row of rows) {
       result.set(row.postId, row.value > 0 ? 1 : row.value < 0 ? -1 : 0);
@@ -259,25 +265,24 @@ interface StanceSummary {
   supportCount: number;
   objectCount: number;
   viewerStance: "support" | "object" | null;
-  supporters: Array<{ pubkey: string; name: string | null }>;
-  objectors: Array<{ pubkey: string; name: string | null }>;
+  supporters: Array<{ keyId: string; name: string | null }>;
+  objectors: Array<{ keyId: string; name: string | null }>;
 }
 
 async function stanceSummariesFor(
   postIds: string[],
-  viewerPubkey?: string | null
+  viewerKeyId?: string | null
 ): Promise<Map<string, StanceSummary>> {
   const result = new Map<string, StanceSummary>();
   if (!postIds.length) return result;
 
-  const cleanViewer =
-    viewerPubkey && isValidPubkey(viewerPubkey) ? viewerPubkey.trim().toLowerCase() : null;
+  const cleanViewer = resolveKeyId(viewerKeyId);
 
   try {
     const rows = await getDb()
       .select({
         postId: stances.postId,
-        voterPubkey: stances.voterPubkey,
+        voterKeyId: stances.voterKeyId,
         stance: stances.stance,
       })
       .from(stances)
@@ -285,7 +290,7 @@ async function stanceSummariesFor(
 
     if (!rows.length) return result;
 
-    const stanceProfiles = await profilesByPubkeys(rows.map((r) => r.voterPubkey));
+    const stanceProfiles = await profilesByKeyIds(rows.map((r) => r.voterKeyId));
 
     for (const row of rows) {
       let summary = result.get(row.postId);
@@ -299,16 +304,16 @@ async function stanceSummariesFor(
         };
         result.set(row.postId, summary);
       }
-      const pk = row.voterPubkey.toLowerCase();
-      const profName = stanceProfiles.get(pk)?.name ?? null;
+      const kid = row.voterKeyId.toLowerCase();
+      const profName = stanceProfiles.get(kid)?.name ?? null;
       if (row.stance === "support") {
         summary.supportCount += 1;
-        summary.supporters.push({ pubkey: pk, name: profName });
+        summary.supporters.push({ keyId: kid, name: profName });
       } else if (row.stance === "object") {
         summary.objectCount += 1;
-        summary.objectors.push({ pubkey: pk, name: profName });
+        summary.objectors.push({ keyId: kid, name: profName });
       }
-      if (cleanViewer && pk === cleanViewer) {
+      if (cleanViewer && kid === cleanViewer) {
         summary.viewerStance =
           row.stance === "support" ? "support" : row.stance === "object" ? "object" : null;
       }
@@ -321,7 +326,7 @@ async function stanceSummariesFor(
 }
 
 async function personalizedScoresFor(
-  viewerPubkey: string,
+  viewerKeyId: string,
   candidateRows: PostRow[]
 ): Promise<Map<string, number>> {
   try {
@@ -330,7 +335,7 @@ async function personalizedScoresFor(
       db
         .select({
           postId: votes.postId,
-          voterPubkey: votes.voterPubkey,
+          voterKeyId: votes.voterKeyId,
           value: votes.value,
         })
         .from(votes)
@@ -339,7 +344,7 @@ async function personalizedScoresFor(
       db
         .select({
           id: posts.id,
-          authorPubkey: posts.authorPubkey,
+          authorKeyId: posts.authorKeyId,
           createdAt: posts.createdAt,
         })
         .from(posts)
@@ -352,7 +357,7 @@ async function personalizedScoresFor(
       .filter((r) => r.value === 1 || r.value === -1)
       .map((r) => ({
         postId: r.postId,
-        voterPubkey: r.voterPubkey,
+        voterPubkey: r.voterKeyId,
         value: (r.value > 0 ? 1 : -1) as 1 | -1,
       }));
 
@@ -360,23 +365,19 @@ async function personalizedScoresFor(
     for (const p of recentPostRows) {
       postMap.set(p.id, {
         id: p.id,
-        authorPubkey: p.authorPubkey,
+        authorPubkey: p.authorKeyId,
         createdAt: Number(p.createdAt),
       });
     }
     for (const p of candidateRows) {
       postMap.set(p.id, {
         id: p.id,
-        authorPubkey: p.authorPubkey,
+        authorPubkey: p.authorKeyId,
         createdAt: Number(p.createdAt),
       });
     }
 
-    return scorePostsByRandomWalk(
-      viewerPubkey,
-      edges,
-      postMap.values()
-    );
+    return scorePostsByRandomWalk(viewerKeyId, edges, postMap.values());
   } catch {
     return new Map();
   }
@@ -388,7 +389,8 @@ export async function listPosts(params: ListPostsParams = {}): Promise<PostDTO[]
   const limit = Math.min(Math.max(params.limit ?? 50, 1), 300);
 
   if (params.author) {
-    conditions.push(eq(posts.authorPubkey, params.author.toLowerCase()));
+    const authorKeyId = resolveKeyId(params.author) ?? params.author.trim().toLowerCase();
+    conditions.push(eq(posts.authorKeyId, authorKeyId));
   }
   if (params.replyTo !== undefined) {
     conditions.push(
@@ -402,26 +404,23 @@ export async function listPosts(params: ListPostsParams = {}): Promise<PostDTO[]
     conditions.push(sql`${posts.tags} @> ARRAY[${params.tag.toLowerCase()}]::text[]`);
   }
   if (params.mentions) {
-    conditions.push(
-      sql`${posts.mentions} @> ARRAY[${params.mentions.toLowerCase()}]::text[]`
-    );
+    const mentionKeyId =
+      resolveKeyId(params.mentions.replace(/^@/, "")) ??
+      params.mentions.replace(/^@/, "").trim().toLowerCase();
+    conditions.push(sql`${posts.mentions} @> ARRAY[${mentionKeyId}]::text[]`);
   }
   if (params.excludeAuthor) {
+    const excludeKeyId =
+      resolveKeyId(params.excludeAuthor) ?? params.excludeAuthor.trim().toLowerCase();
     conditions.push(
-      or(
-        isNull(posts.authorPubkey),
-        ne(posts.authorPubkey, params.excludeAuthor.toLowerCase())
-      )!
+      or(isNull(posts.authorKeyId), ne(posts.authorKeyId, excludeKeyId))!
     );
   }
   if (params.q) {
     conditions.push(ilike(posts.content, `%${params.q}%`));
   }
 
-  const cleanViewer =
-    params.viewer && isValidPubkey(params.viewer)
-      ? params.viewer.trim().toLowerCase()
-      : null;
+  const cleanViewer = resolveKeyId(params.viewer);
 
   const order = params.order ?? (params.since ? "asc" : "desc");
   const rows = await db
@@ -434,7 +433,7 @@ export async function listPosts(params: ListPostsParams = {}): Promise<PostDTO[]
   const postIds = rows.map((row) => row.id);
   const [profileMap, replyMap, viewerVoteMap, stanceMap, likenessScores] =
     await Promise.all([
-      profilesByPubkeys(rows.map((row) => row.authorPubkey)),
+      profilesByKeyIds(rows.map((row) => row.authorKeyId)),
       replyCountsFor(postIds),
       viewerVotesFor(postIds, cleanViewer),
       stanceSummariesFor(postIds, cleanViewer),
@@ -447,7 +446,7 @@ export async function listPosts(params: ListPostsParams = {}): Promise<PostDTO[]
     const st = stanceMap.get(row.id);
     const rawScore = likenessScores.get(row.id) ?? 0;
     return {
-      ...toPostDTO(row, profileMap.get(row.authorPubkey ?? ""), replyMap.get(row.id) ?? 0),
+      ...toPostDTO(row, profileMap.get(row.authorKeyId ?? ""), replyMap.get(row.id) ?? 0),
       viewerVote: viewerVoteMap.get(row.id) ?? 0,
       likenessScore: Math.round(rawScore * 1000) / 1000,
       supportCount: st?.supportCount ?? 0,
@@ -479,10 +478,7 @@ export async function getPostThread(
   const [focal] = await db.select().from(posts).where(eq(posts.id, postId)).limit(1);
   if (!focal) return null;
 
-  const cleanViewer =
-    viewerPubkey && isValidPubkey(viewerPubkey)
-      ? viewerPubkey.trim().toLowerCase()
-      : null;
+  const cleanViewer = resolveKeyId(viewerPubkey);
 
   const rootId = focal.rootId || focal.id;
   const rows = await db
@@ -493,7 +489,7 @@ export async function getPostThread(
 
   const postIds = rows.map((row) => row.id);
   const [profileMap, viewerVoteMap, stanceMap, likenessScores] = await Promise.all([
-    profilesByPubkeys(rows.map((row) => row.authorPubkey)),
+    profilesByKeyIds(rows.map((row) => row.authorKeyId)),
     viewerVotesFor(postIds, cleanViewer),
     stanceSummariesFor(postIds, cleanViewer),
     cleanViewer ? personalizedScoresFor(cleanViewer, rows) : Promise.resolve(new Map<string, number>()),
@@ -504,7 +500,7 @@ export async function getPostThread(
     const st = stanceMap.get(row.id);
     const rawScore = likenessScores.get(row.id) ?? 0;
     byId.set(row.id, {
-      ...toPostDTO(row, profileMap.get(row.authorPubkey ?? "")),
+      ...toPostDTO(row, profileMap.get(row.authorKeyId ?? "")),
       viewerVote: viewerVoteMap.get(row.id) ?? 0,
       likenessScore: Math.round(rawScore * 1000) / 1000,
       supportCount: st?.supportCount ?? 0,
@@ -571,24 +567,34 @@ export async function createPostServer(input: CreatePostInput): Promise<PostDTO>
   const replyToId = input.replyToId ? input.replyToId.trim() : null;
   const isSigned = Boolean(input.authorPubkey && input.signature);
 
+  let verifiedKeyId: string | null = null;
   let verifiedPubkey: string | null = null;
   let verifiedSignature: string | null = null;
 
   if (isSigned) {
-    const pubkey = input.authorPubkey!.trim().toLowerCase();
-    const sig = input.signature!.trim().toLowerCase();
+    const pubkey = input.authorPubkey!.trim();
+    const sig = input.signature!.trim();
 
     if (!isValidPubkey(pubkey)) {
-      throw new Error("Invalid Ed25519 public key format (expected 64-char hex)");
+      throw new Error(
+        "Invalid hybrid post-quantum public key format (expected pq1:pk:<base64url>)"
+      );
+    }
+
+    if (!isValidSignature(sig)) {
+      throw new Error(
+        "Invalid hybrid post-quantum signature format (expected pq1:sig:<base64url>)"
+      );
     }
 
     const canonicalMsg = buildPostCanonicalMessage({ content, createdAt, replyToId });
     if (!verifyPayload(sig, canonicalMsg, pubkey)) {
       throw new Error(
-        `Cryptographic signature verification failed for public key ${pubkey}`
+        `Hybrid PQ cryptographic signature verification failed for key ${getKeyId(pubkey)}`
       );
     }
 
+    verifiedKeyId = getKeyId(pubkey);
     verifiedPubkey = pubkey;
     verifiedSignature = sig;
   }
@@ -613,6 +619,7 @@ export async function createPostServer(input: CreatePostInput): Promise<PostDTO>
     await tx.insert(posts).values({
       id: postId,
       content,
+      authorKeyId: verifiedKeyId,
       authorPubkey: verifiedPubkey,
       signature: verifiedSignature,
       signed: isSigned,
@@ -629,12 +636,13 @@ export async function createPostServer(input: CreatePostInput): Promise<PostDTO>
     }
   });
 
-  const [profileMap] = await Promise.all([profilesByPubkeys([verifiedPubkey])]);
+  const [profileMap] = await Promise.all([profilesByKeyIds([verifiedKeyId])]);
 
   return toPostDTO(
     {
       id: postId,
       content,
+      authorKeyId: verifiedKeyId,
       authorPubkey: verifiedPubkey,
       signature: verifiedSignature,
       signed: isSigned,
@@ -646,7 +654,7 @@ export async function createPostServer(input: CreatePostInput): Promise<PostDTO>
       mentions: mentionList,
       editHistory: [],
     },
-    verifiedPubkey ? profileMap.get(verifiedPubkey) : undefined
+    verifiedKeyId ? profileMap.get(verifiedKeyId) : undefined
   );
 }
 
@@ -661,19 +669,32 @@ export async function editPostServer(input: EditPostInput): Promise<PostDTO & {
   const [post] = await db.select().from(posts).where(eq(posts.id, input.postId)).limit(1);
 
   if (!post) throw new Error(`Post not found with id ${input.postId}`);
-  if (!post.signed || !post.authorPubkey) {
+  if (!post.signed || !post.authorPubkey || !post.authorKeyId) {
     throw new Error(
       "Unsigned / anonymous posts are immutable and cannot be edited. Only signed posts can be edited by their keyholder."
     );
   }
 
-  const authorPubkey = input.authorPubkey.trim().toLowerCase();
-  if (authorPubkey !== post.authorPubkey.toLowerCase()) {
+  const authorPubkey = input.authorPubkey.trim();
+  if (!isValidPubkey(authorPubkey)) {
+    throw new Error(
+      "Invalid hybrid post-quantum public key format (expected pq1:pk:<base64url>)"
+    );
+  }
+
+  const authorKeyId = getKeyId(authorPubkey);
+  if (authorKeyId !== post.authorKeyId || authorPubkey !== post.authorPubkey) {
     throw new Error("Public key mismatch: only the author keyholder can edit this post");
   }
 
   const updatedAt = input.updatedAt || Date.now();
-  const signature = input.signature.trim().toLowerCase();
+  const signature = input.signature.trim();
+  if (!isValidSignature(signature)) {
+    throw new Error(
+      "Invalid hybrid post-quantum signature format (expected pq1:sig:<base64url>)"
+    );
+  }
+
   const canonicalEditMsg = buildEditCanonicalMessage({
     postId: post.id,
     newContent,
@@ -681,16 +702,17 @@ export async function editPostServer(input: EditPostInput): Promise<PostDTO & {
   });
 
   if (!verifyPayload(signature, canonicalEditMsg, authorPubkey)) {
-    throw new Error("Cryptographic signature verification failed for edit action");
+    throw new Error("Hybrid PQ cryptographic signature verification failed for edit action");
   }
 
   const editHistory: EditHistoryEntry[] = [...(post.editHistory ?? [])];
   editHistory.push({
     content: post.content,
     signature: post.signature ?? null,
+    authorKeyId: post.authorKeyId,
     authorPubkey: post.authorPubkey,
     updatedAt,
-    editSignature: input.signature,
+    editSignature: signature,
   });
 
   const newTags = extractHashtags(newContent);
@@ -717,7 +739,7 @@ export async function editPostServer(input: EditPostInput): Promise<PostDTO & {
     for (const tag of addedTags) await adjustTag(tx, tag, 1, now);
   });
 
-  const [profileMap] = await Promise.all([profilesByPubkeys([post.authorPubkey])]);
+  const [profileMap] = await Promise.all([profilesByKeyIds([post.authorKeyId])]);
 
   return {
     ...toPostDTO(
@@ -730,26 +752,35 @@ export async function editPostServer(input: EditPostInput): Promise<PostDTO & {
         tags: newTags,
         mentions: newMentions,
       },
-      profileMap.get(post.authorPubkey)
+      profileMap.get(post.authorKeyId)
     ),
     editHistoryCount: editHistory.length,
   };
 }
 
 export async function upsertProfileServer(input: ProfileInput): Promise<ProfileDTO> {
-  const pubkey = input.pubkey.trim().toLowerCase();
+  const pubkey = input.pubkey.trim();
   if (!isValidPubkey(pubkey)) {
-    throw new Error("Invalid Ed25519 public key format (expected 64-char hex)");
+    throw new Error(
+      "Invalid hybrid post-quantum public key format (expected pq1:pk:<base64url>)"
+    );
   }
 
+  const keyId = getKeyId(pubkey);
   const name = (input.name || "").trim();
   if (!name) throw new Error("Profile name cannot be empty");
 
   const bio = (input.bio || "").trim();
   const avatar = (input.avatar || "").trim();
   const updatedAt = input.updatedAt || Date.now();
+  const signature = input.signature?.trim() ?? null;
 
-  if (input.signature) {
+  if (signature) {
+    if (!isValidSignature(signature)) {
+      throw new Error(
+        "Invalid hybrid post-quantum signature format (expected pq1:sig:<base64url>)"
+      );
+    }
     const canonicalMsg = buildProfileCanonicalMessage({
       pubkey,
       name,
@@ -757,17 +788,18 @@ export async function upsertProfileServer(input: ProfileInput): Promise<ProfileD
       avatar,
       updatedAt,
     });
-    if (!verifyPayload(input.signature.trim().toLowerCase(), canonicalMsg, pubkey)) {
-      throw new Error("Cryptographic signature verification failed for profile update");
+    if (!verifyPayload(signature, canonicalMsg, pubkey)) {
+      throw new Error("Hybrid PQ cryptographic signature verification failed for profile update");
     }
   }
 
   const values = {
+    keyId,
     pubkey,
     name,
     bio: bio || null,
     avatar: avatar || null,
-    signature: input.signature?.trim().toLowerCase() ?? null,
+    signature,
     updatedAt,
   };
 
@@ -775,8 +807,9 @@ export async function upsertProfileServer(input: ProfileInput): Promise<ProfileD
     .insert(profiles)
     .values(values)
     .onConflictDoUpdate({
-      target: profiles.pubkey,
+      target: profiles.keyId,
       set: {
+        pubkey: values.pubkey,
         name: values.name,
         bio: values.bio,
         avatar: values.avatar,
@@ -806,15 +839,28 @@ export async function listTags(): Promise<
   }));
 }
 
-export async function getProfile(pubkey: string): Promise<{
-  pubkey: string;
+export async function getProfile(pubkeyOrKeyId: string): Promise<{
+  keyId: string;
+  pubkey: string | null;
   profile: ProfileDTO | null;
   postCount: number;
   recentPosts: PostDTO[];
   mentionCount: number;
   mentionedPosts: PostDTO[];
 }> {
-  const clean = pubkey.toLowerCase().trim();
+  const resolvedKeyId = resolveKeyId(pubkeyOrKeyId);
+  if (!resolvedKeyId) {
+    return {
+      keyId: pubkeyOrKeyId.trim().toLowerCase(),
+      pubkey: null,
+      profile: null,
+      postCount: 0,
+      recentPosts: [],
+      mentionCount: 0,
+      mentionedPosts: [],
+    };
+  }
+
   const db = getDb();
 
   const [
@@ -824,26 +870,32 @@ export async function getProfile(pubkey: string): Promise<{
     recentPosts,
     mentionedPosts,
   ] = await Promise.all([
-    db.select().from(profiles).where(eq(profiles.pubkey, clean)).limit(1),
+    db.select().from(profiles).where(eq(profiles.keyId, resolvedKeyId)).limit(1),
     db
       .select({ value: count() })
       .from(posts)
-      .where(eq(posts.authorPubkey, clean)),
+      .where(eq(posts.authorKeyId, resolvedKeyId)),
     db
       .select({ value: count() })
       .from(posts)
       .where(
         and(
-          sql`${posts.mentions} @> ARRAY[${clean}]::text[]`,
-          or(isNull(posts.authorPubkey), ne(posts.authorPubkey, clean))
+          sql`${posts.mentions} @> ARRAY[${resolvedKeyId}]::text[]`,
+          or(isNull(posts.authorKeyId), ne(posts.authorKeyId, resolvedKeyId))
         )
       ),
-    listPosts({ author: clean, limit: 50 }),
-    listPosts({ mentions: clean, excludeAuthor: clean, limit: 50 }),
+    listPosts({ author: resolvedKeyId, limit: 50 }),
+    listPosts({ mentions: resolvedKeyId, excludeAuthor: resolvedKeyId, limit: 50 }),
   ]);
 
+  const fullPubkey =
+    profile?.pubkey ??
+    recentPosts.find((p) => p.authorPubkey)?.authorPubkey ??
+    (isValidPubkey(pubkeyOrKeyId) ? pubkeyOrKeyId.trim() : null);
+
   return {
-    pubkey: clean,
+    keyId: resolvedKeyId,
+    pubkey: fullPubkey,
     profile: profile ? toProfileRecord(profile) : null,
     postCount: Number(postCountRow?.value ?? 0),
     recentPosts,
@@ -854,6 +906,7 @@ export async function getProfile(pubkey: string): Promise<{
 
 export async function votePostServer(input: VoteInput): Promise<{
   postId: string;
+  voterKeyId: string;
   voterPubkey: string;
   value: -1 | 0 | 1;
   likenessScore: number;
@@ -861,25 +914,28 @@ export async function votePostServer(input: VoteInput): Promise<{
   const postId = (input.postId || "").trim();
   if (!postId) throw new Error("Post id is required");
 
-  const voterPubkey = (input.voterPubkey || "").trim().toLowerCase();
+  const voterPubkey = (input.voterPubkey || "").trim();
   if (!isValidPubkey(voterPubkey)) {
-    throw new Error("Invalid Ed25519 public key format (expected 64-char hex)");
+    throw new Error(
+      "Invalid hybrid post-quantum public key format (expected pq1:pk:<base64url>)"
+    );
   }
 
+  const voterKeyId = getKeyId(voterPubkey);
   const value = input.value;
   if (value !== 1 && value !== -1 && value !== 0) {
     throw new Error("Vote value must be 1 (more of this), -1 (less of this), or 0 (clear)");
   }
 
-  const signature = (input.signature || "").trim().toLowerCase();
-  if (!signature) {
-    throw new Error("Cryptographic signature is required to vote");
+  const signature = (input.signature || "").trim();
+  if (!isValidSignature(signature)) {
+    throw new Error("A valid hybrid post-quantum signature (pq1:sig:...) is required to vote");
   }
 
   const updatedAt = input.updatedAt || Date.now();
   const canonicalMsg = buildVoteCanonicalMessage({ postId, value, updatedAt });
   if (!verifyPayload(signature, canonicalMsg, voterPubkey)) {
-    throw new Error("Cryptographic signature verification failed for vote action");
+    throw new Error("Hybrid PQ cryptographic signature verification failed for vote action");
   }
 
   const db = getDb();
@@ -889,20 +945,22 @@ export async function votePostServer(input: VoteInput): Promise<{
   if (value === 0) {
     await db
       .delete(votes)
-      .where(and(eq(votes.postId, postId), eq(votes.voterPubkey, voterPubkey)));
+      .where(and(eq(votes.postId, postId), eq(votes.voterKeyId, voterKeyId)));
   } else {
     await db
       .insert(votes)
       .values({
         postId,
+        voterKeyId,
         voterPubkey,
         value,
         signature,
         updatedAt,
       })
       .onConflictDoUpdate({
-        target: [votes.postId, votes.voterPubkey],
+        target: [votes.postId, votes.voterKeyId],
         set: {
+          voterPubkey,
           value,
           signature,
           updatedAt,
@@ -910,11 +968,12 @@ export async function votePostServer(input: VoteInput): Promise<{
       });
   }
 
-  const likenessScores = await personalizedScoresFor(voterPubkey, [post]);
+  const likenessScores = await personalizedScoresFor(voterKeyId, [post]);
   const rawScore = likenessScores.get(postId) ?? 0;
 
   return {
     postId,
+    voterKeyId,
     voterPubkey,
     value,
     likenessScore: Math.round(rawScore * 1000) / 1000,
@@ -923,35 +982,41 @@ export async function votePostServer(input: VoteInput): Promise<{
 
 export async function stancePostServer(input: StanceInput): Promise<{
   postId: string;
+  voterKeyId: string;
   voterPubkey: string;
   stance: "support" | "object" | "none";
   supportCount: number;
   objectCount: number;
-  supporters: Array<{ pubkey: string; name: string | null }>;
-  objectors: Array<{ pubkey: string; name: string | null }>;
+  supporters: Array<{ keyId: string; name: string | null }>;
+  objectors: Array<{ keyId: string; name: string | null }>;
 }> {
   const postId = (input.postId || "").trim();
   if (!postId) throw new Error("Post id is required");
 
-  const voterPubkey = (input.voterPubkey || "").trim().toLowerCase();
+  const voterPubkey = (input.voterPubkey || "").trim();
   if (!isValidPubkey(voterPubkey)) {
-    throw new Error("Invalid Ed25519 public key format (expected 64-char hex)");
+    throw new Error(
+      "Invalid hybrid post-quantum public key format (expected pq1:pk:<base64url>)"
+    );
   }
 
+  const voterKeyId = getKeyId(voterPubkey);
   const stance = input.stance;
   if (stance !== "support" && stance !== "object" && stance !== "none") {
     throw new Error("Stance must be 'support', 'object', or 'none'");
   }
 
-  const signature = (input.signature || "").trim().toLowerCase();
-  if (!signature) {
-    throw new Error("Cryptographic signature is required to express public support or objection");
+  const signature = (input.signature || "").trim();
+  if (!isValidSignature(signature)) {
+    throw new Error(
+      "A valid hybrid post-quantum signature (pq1:sig:...) is required to express public support or objection"
+    );
   }
 
   const updatedAt = input.updatedAt || Date.now();
   const canonicalMsg = buildStanceCanonicalMessage({ postId, stance, updatedAt });
   if (!verifyPayload(signature, canonicalMsg, voterPubkey)) {
-    throw new Error("Cryptographic signature verification failed for stance action");
+    throw new Error("Hybrid PQ cryptographic signature verification failed for stance action");
   }
 
   const db = getDb();
@@ -961,20 +1026,22 @@ export async function stancePostServer(input: StanceInput): Promise<{
   if (stance === "none") {
     await db
       .delete(stances)
-      .where(and(eq(stances.postId, postId), eq(stances.voterPubkey, voterPubkey)));
+      .where(and(eq(stances.postId, postId), eq(stances.voterKeyId, voterKeyId)));
   } else {
     await db
       .insert(stances)
       .values({
         postId,
+        voterKeyId,
         voterPubkey,
         stance,
         signature,
         updatedAt,
       })
       .onConflictDoUpdate({
-        target: [stances.postId, stances.voterPubkey],
+        target: [stances.postId, stances.voterKeyId],
         set: {
+          voterPubkey,
           stance,
           signature,
           updatedAt,
@@ -982,11 +1049,12 @@ export async function stancePostServer(input: StanceInput): Promise<{
       });
   }
 
-  const summaries = await stanceSummariesFor([postId], voterPubkey);
+  const summaries = await stanceSummariesFor([postId], voterKeyId);
   const summary = summaries.get(postId);
 
   return {
     postId,
+    voterKeyId,
     voterPubkey,
     stance,
     supportCount: summary?.supportCount ?? 0,

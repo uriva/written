@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyPayload } from "@/lib/crypto";
+import {
+  CRYPTO_ALGORITHM,
+  CRYPTO_VERSION,
+  resolveKeyId,
+  verifyPayload,
+} from "@/lib/crypto";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +28,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       valid,
+      version: CRYPTO_VERSION,
+      algorithm: CRYPTO_ALGORITHM,
+      keyId: resolveKeyId(pubkey),
       pubkey,
       message,
     });

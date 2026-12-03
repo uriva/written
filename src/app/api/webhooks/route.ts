@@ -6,12 +6,13 @@ import {
 } from "@/lib/webhooks";
 import { authenticateWebhookRequest, parseFiltersField } from "@/lib/webhookAuth";
 import { getClientIp, rateLimit } from "@/lib/rateLimit";
+import { resolveKeyId } from "@/lib/crypto";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /**
- * GET /api/webhooks?pubkey=... (signed)
+ * GET /api/webhooks?keyId=pq1_... (signed)
  * List the webhooks owned by a key.
  *
  * POST /api/webhooks (signed)
@@ -28,16 +29,27 @@ export async function GET(req: NextRequest) {
 
   try {
     const { searchParams } = new URL(req.url);
-    const pubkey = (searchParams.get("pubkey") || req.headers.get("x-written-pubkey") || "")
-      .trim()
-      .toLowerCase();
+    const rawTarget = (
+      searchParams.get("keyId") ||
+      searchParams.get("pubkey") ||
+      req.headers.get("x-written-pubkey") ||
+      ""
+    ).trim();
+    const targetKeyId = resolveKeyId(rawTarget) || rawTarget;
 
-    const auth = authenticateWebhookRequest(req, null, "list", pubkey);
+    const auth = authenticateWebhookRequest(req, null, "list", targetKeyId);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
 
-    const webhooks = await listWebhooks(auth.pubkey);
+    if (targetKeyId !== auth.keyId) {
+      return NextResponse.json(
+        { success: false, error: "Target key ID does not match the signing public key" },
+        { status: 403 }
+      );
+    }
+
+    const webhooks = await listWebhooks(auth.keyId);
 
     return NextResponse.json({
       success: true,
@@ -91,6 +103,7 @@ export async function POST(req: NextRequest) {
     const filters = parseFiltersField(body.filters);
 
     const webhook = await createWebhook({
+      ownerKeyId: auth.keyId,
       ownerPubkey: auth.pubkey,
       url,
       filters,

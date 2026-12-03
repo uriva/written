@@ -34,7 +34,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
 
-    const webhook = await getWebhookForOwner(id, auth.pubkey);
+    const webhook = await getWebhookForOwner(id, auth.keyId);
     if (!webhook) {
       return NextResponse.json(
         { success: false, error: "Webhook not found" },
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const deliveries = await listDeliveries(id, auth.pubkey, 20);
+    const deliveries = await listDeliveries(id, auth.keyId, 20);
 
     return NextResponse.json({
       success: true,
@@ -101,7 +101,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const webhook = await updateWebhook(id, auth.pubkey, {
+    const webhook = await updateWebhook(id, auth.keyId, {
       url: typeof body.url === "string" ? body.url : undefined,
       filters: body.filters === undefined ? undefined : parseFiltersField(body.filters),
       description:
@@ -136,7 +136,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
 
-    await deleteWebhook(id, auth.pubkey);
+    await deleteWebhook(id, auth.keyId);
     return NextResponse.json({ success: true, deleted: id });
   } catch (error: any) {
     const message = error.message || "Failed to delete webhook";

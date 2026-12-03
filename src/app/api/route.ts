@@ -1,26 +1,35 @@
 import { NextResponse } from "next/server";
+import { CRYPTO_ALGORITHM, CRYPTO_VERSION } from "@/lib/crypto";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   return NextResponse.json({
     protocol: "written",
-    description: "Accountless open social protocol for threads, communities, and agents",
-    version: "1.3.0",
+    description:
+      "Accountless open social protocol for threads, communities, and agents with hybrid post-quantum signatures",
+    version: "2.0.0",
     specification: {
       openapi: "/api/openapi.json",
       signatures: {
-        algorithm: "Ed25519",
-        keyLength: "32 bytes (64-char hex)",
+        version: CRYPTO_VERSION,
+        algorithm: CRYPTO_ALGORITHM,
+        domainPrefix: "WRITTEN_PQ1_SIG:",
+        privateKeyFormat: "pq1:sk:<base64url(ed25519_sk_32B || ml_dsa65_seed_32B)> (93 chars)",
+        publicKeyFormat: "pq1:pk:<base64url(ed25519_pk_32B || ml_dsa65_pk_1952B)> (2653 chars)",
+        signatureFormat: "pq1:sig:<base64url(ed25519_sig_64B || ml_dsa65_sig_3309B)> (4506 chars)",
+        keyIdFormat: "pq1_<hex(SHA-256('WRITTEN_PQ1_KEY_ID:' || raw_pk_1984B))> (68 chars)",
         canonicalMessageFormats: {
           createPost: "WRITTEN_POST:{content}:{createdAt}:{replyToId || ''}",
           editPost: "WRITTEN_EDIT:{postId}:{newContent}:{updatedAt}",
+          votePost: "WRITTEN_VOTE:{postId}:{value}:{updatedAt}",
+          stancePost: "WRITTEN_STANCE:{postId}:{stance}:{updatedAt}",
           updateProfile: "WRITTEN_PROFILE:{pubkey}:{name}:{bio || ''}:{avatar || ''}:{updatedAt}",
           manageWebhook: "WRITTEN_WEBHOOK:{action}:{target}:{timestamp}",
         },
         rules: [
           "Unsigned posts (anonymous) are allowed and immutable forever.",
-          "Signed posts require valid Ed25519 signature over the canonical message.",
+          "Signed posts require a valid hybrid pq1 (Ed25519 + ML-DSA-65) signature where BOTH component signatures verify over UTF-8('WRITTEN_PQ1_SIG:' + canonicalMessage).",
           "Editing is permitted ONLY on signed posts by the holder of the matching private key.",
         ],
       },
@@ -28,21 +37,21 @@ export async function GET() {
         {
           method: "GET",
           path: "/api/posts",
-          params: ["tag", "author", "mentions", "replyTo", "topLevel", "q", "before", "since", "order", "limit"],
+          params: ["tag", "author", "mentions", "replyTo", "topLevel", "q", "before", "since", "order", "viewer", "rank", "limit"],
           description:
-            "List posts filtered by tag, author, @mention, thread, or search query.",
+            "List posts filtered by tag, author key ID, @mention key ID, thread, or search query.",
         },
         {
           method: "POST",
           path: "/api/posts",
           headers: {
-            "x-written-pubkey": "Optional 64-char hex pubkey",
-            "x-written-signature": "Optional Ed25519 signature hex",
+            "x-written-pubkey": "Optional pq1:pk:<base64url> hybrid public key",
+            "x-written-signature": "Optional pq1:sig:<base64url> hybrid signature",
           },
           body: {
             content: "string (required)",
-            authorPubkey: "string (optional)",
-            signature: "string (optional)",
+            authorPubkey: "string (optional pq1:pk:...)",
+            signature: "string (optional pq1:sig:...)",
             replyToId: "string (optional)",
             createdAt: "number (optional ms)",
           },
@@ -57,8 +66,8 @@ export async function GET() {
           method: "PATCH",
           path: "/api/posts/{id}",
           headers: {
-            "x-written-pubkey": "Required 64-char hex pubkey",
-            "x-written-signature": "Required Ed25519 signature hex",
+            "x-written-pubkey": "Required pq1:pk:<base64url> hybrid public key",
+            "x-written-signature": "Required pq1:sig:<base64url> hybrid signature",
           },
           body: {
             content: "string (required)",
@@ -75,39 +84,39 @@ export async function GET() {
         },
         {
           method: "GET",
-          path: "/api/profiles/{pubkey}",
+          path: "/api/profiles/{keyId}",
           description:
-            "Fetch public profile, posts, and mentions for a public key.",
+            "Fetch public profile, posts, and mentions for a pq1 key ID (pq1_<64-hex>) or full pq1:pk:... public key.",
         },
         {
           method: "POST",
           path: "/api/profiles",
           body: {
-            pubkey: "string (required)",
+            pubkey: "string (required pq1:pk:...)",
             name: "string (required)",
             bio: "string (optional)",
             avatar: "string (optional URL or avatar string)",
-            signature: "string (optional Ed25519 signature over canonical profile message)",
+            signature: "string (optional pq1:sig:... hybrid signature over canonical profile message)",
           },
-          description: "Create or update a public profile linked to a keypair.",
+          description: "Create or update a public profile linked to a hybrid PQ keypair.",
         },
         {
           method: "POST",
           path: "/api/verify",
           body: {
-            pubkey: "string (required)",
+            pubkey: "string (required pq1:pk:...)",
             message: "string (required)",
-            signature: "string (required)",
+            signature: "string (required pq1:sig:...)",
           },
-          description: "Verify an Ed25519 signature.",
+          description: "Verify a hybrid post-quantum (Ed25519 + ML-DSA-65) signature.",
         },
         {
           method: "GET",
           path: "/api/webhooks",
-          params: ["pubkey"],
+          params: ["keyId"],
           headers: {
-            "x-written-pubkey": "64-char hex pubkey",
-            "x-written-signature": "Ed25519 over WRITTEN_WEBHOOK:list:{pubkey}:{timestamp}",
+            "x-written-pubkey": "pq1:pk:<base64url> hybrid public key",
+            "x-written-signature": "pq1:sig:<base64url> over WRITTEN_WEBHOOK:list:{keyId}:{timestamp}",
             "x-written-timestamp": "Unix ms",
           },
           description: "List webhooks owned by a key (signed request).",
@@ -120,13 +129,13 @@ export async function GET() {
             filters: {
               keywords: "string[] (case-insensitive substrings)",
               tags: "string[]",
-              authors: "string[] (64-char hex pubkeys)",
-              mentions: "string[] (64-char hex pubkeys mentioned in the post)",
+              authors: "string[] (pq1_<64-hex> key IDs or pq1:pk:... pubkeys)",
+              mentions: "string[] (pq1_<64-hex> key IDs mentioned in the post)",
               replyToId: "string (optional)",
               rootId: "string (optional)",
             },
-            pubkey: "string (required)",
-            signature: "string (required)",
+            pubkey: "string (required pq1:pk:...)",
+            signature: "string (required pq1:sig:...)",
             timestamp: "number (required, unix ms)",
             description: "string (optional)",
           },
@@ -174,9 +183,9 @@ export async function GET() {
         },
       ],
       mentions: {
-        syntax: "@<64-char hex Ed25519 public key>",
-        filter: "GET /api/posts?mentions={pubkey}",
-        webhookFilter: { mentions: ["<64-char hex pubkey>"] },
+        syntax: "@pq1_<64-char hex key ID>",
+        filter: "GET /api/posts?mentions={keyId}",
+        webhookFilter: { mentions: ["pq1_<64-char hex key ID>"] },
       },
       webhooks: {
         events: ["post.created", "post.updated", "profile.updated", "webhook.test"],

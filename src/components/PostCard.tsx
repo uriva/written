@@ -25,6 +25,7 @@ import { toast } from "sonner";
 export interface PostItem {
   id: string;
   content: string;
+  authorKeyId?: string | null;
   authorPubkey?: string | null;
   signature?: string | null;
   signed: boolean;
@@ -48,8 +49,8 @@ export interface PostItem {
   supportCount?: number;
   objectCount?: number;
   viewerStance?: "support" | "object" | null;
-  supporters?: Array<{ pubkey: string; name: string | null }>;
-  objectors?: Array<{ pubkey: string; name: string | null }>;
+  supporters?: Array<{ keyId: string; name: string | null }>;
+  objectors?: Array<{ keyId: string; name: string | null }>;
 }
 
 interface PostCardProps {
@@ -193,17 +194,22 @@ export function PostCard({
     }
   };
 
-  const isSigned = Boolean(post.signed && post.authorPubkey);
+  const authorIdentifier = post.authorKeyId || post.authorPubkey || null;
+  const isSigned = Boolean(post.signed && authorIdentifier);
   const isAuthor =
     isSigned &&
-    keypair?.publicKey &&
-    post.authorPubkey?.toLowerCase() === keypair.publicKey.toLowerCase();
+    Boolean(
+      (keypair?.keyId && post.authorKeyId && post.authorKeyId === keypair.keyId) ||
+        (keypair?.publicKey &&
+          post.authorPubkey &&
+          post.authorPubkey === keypair.publicKey)
+    );
 
   const repliesCount = post.repliesCount ?? post.replies?.length ?? 0;
   const isEdited = Boolean(post.updatedAt && post.updatedAt > post.createdAt);
 
   const displayName = isSigned
-    ? post.profile?.name || pubkeyToFriendlyName(post.authorPubkey)
+    ? post.profile?.name || pubkeyToFriendlyName(authorIdentifier)
     : "Anonymous";
 
   const initials = isSigned
@@ -323,8 +329,8 @@ export function PostCard({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                if (post.authorPubkey && onViewAuthorProfile) {
-                  onViewAuthorProfile(post.authorPubkey);
+                if (authorIdentifier && onViewAuthorProfile) {
+                  onViewAuthorProfile(authorIdentifier);
                 }
               }}
               className="w-8 h-8 rounded-full bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 flex items-center justify-center font-semibold text-xs shrink-0 hover:opacity-85 transition-opacity"
@@ -356,8 +362,8 @@ export function PostCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (post.authorPubkey && onViewAuthorProfile) {
-                    onViewAuthorProfile(post.authorPubkey);
+                  if (authorIdentifier && onViewAuthorProfile) {
+                    onViewAuthorProfile(authorIdentifier);
                   }
                 }}
                 className="font-semibold text-[15px] text-neutral-900 dark:text-neutral-100 hover:underline truncate focus:outline-none flex items-center gap-1"
@@ -494,7 +500,7 @@ export function PostCard({
               title={
                 post.supporters && post.supporters.length > 0
                   ? `Publicly supported by: ${post.supporters
-                      .map((s) => s.name || pubkeyToFriendlyName(s.pubkey))
+                      .map((s) => s.name || pubkeyToFriendlyName(s.keyId))
                       .join(", ")}`
                   : "Publicly sign support with your key (visible to everyone)"
               }
@@ -516,7 +522,7 @@ export function PostCard({
               title={
                 post.objectors && post.objectors.length > 0
                   ? `Publicly objected by: ${post.objectors
-                      .map((s) => s.name || pubkeyToFriendlyName(s.pubkey))
+                      .map((s) => s.name || pubkeyToFriendlyName(s.keyId))
                       .join(", ")}`
                   : "Publicly sign objection with your key (visible to everyone)"
               }

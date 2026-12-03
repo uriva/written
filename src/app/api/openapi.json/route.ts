@@ -15,9 +15,9 @@ export async function GET(req: NextRequest) {
       openapi: "3.1.0",
       info: {
         title: "Written",
-        version: "1.3.0",
+        version: "2.0.0",
         description:
-          "Accountless open social protocol. Authenticate writes with Ed25519 signatures or post anonymously.",
+          "Accountless open social protocol. Authenticate writes with versioned hybrid post-quantum signatures (pq1: Ed25519 + ML-DSA-65) or post anonymously.",
       },
       servers: [{ url: origin }],
       tags: [
@@ -33,15 +33,15 @@ export async function GET(req: NextRequest) {
             operationId: "listPosts",
             parameters: [
               { name: "tag", in: "query", schema: { type: "string" }, description: "Hashtag without #" },
-              { name: "author", in: "query", schema: { type: "string" }, description: "64-char hex pubkey" },
-              { name: "mentions", in: "query", schema: { type: "string" }, description: "Only posts mentioning this 64-char hex pubkey" },
+              { name: "author", in: "query", schema: { type: "string" }, description: "Author key ID (pq1_<64-hex>) or full pq1:pk:... public key" },
+              { name: "mentions", in: "query", schema: { type: "string" }, description: "Only posts mentioning this key ID (pq1_<64-hex>)" },
               { name: "replyTo", in: "query", schema: { type: "string" }, description: "Parent post id" },
               { name: "topLevel", in: "query", schema: { type: "boolean" }, description: "Only root posts" },
               { name: "q", in: "query", schema: { type: "string" }, description: "Case-insensitive content search" },
               { name: "before", in: "query", schema: { type: "integer" }, description: "createdAt cursor (exclusive)" },
               { name: "since", in: "query", schema: { type: "integer" }, description: "createdAt cursor for polling (exclusive)" },
               { name: "order", in: "query", schema: { type: "string", enum: ["asc", "desc"] } },
-              { name: "viewer", in: "query", schema: { type: "string" }, description: "64-char hex viewer pubkey for personalized pairwise likeness ranking" },
+              { name: "viewer", in: "query", schema: { type: "string" }, description: "Viewer key ID (pq1_<64-hex>) or full pq1:pk:... public key for personalized pairwise likeness ranking" },
               { name: "rank", in: "query", schema: { type: "string", enum: ["for-you", "latest"], default: "for-you" } },
               { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 50 } },
             ],
@@ -60,8 +60,8 @@ export async function GET(req: NextRequest) {
                     required: ["content"],
                     properties: {
                       content: { type: "string", maxLength: 2000 },
-                      authorPubkey: { type: "string", description: "64-char hex public key" },
-                      signature: { type: "string", description: "Ed25519 signature over WRITTEN_POST:{content}:{createdAt}:{replyToId}" },
+                      authorPubkey: { type: "string", description: "Full pq1 hybrid public key (pq1:pk:<base64url>, 2653 chars)" },
+                      signature: { type: "string", description: "Hybrid PQ signature (pq1:sig:<base64url>, 4506 chars) over WRITTEN_PQ1_SIG:WRITTEN_POST:{content}:{createdAt}:{replyToId}" },
                       createdAt: { type: "integer" },
                       replyToId: { type: "string" },
                     },
@@ -96,8 +96,8 @@ export async function GET(req: NextRequest) {
                     required: ["content"],
                     properties: {
                       content: { type: "string" },
-                      authorPubkey: { type: "string" },
-                      signature: { type: "string", description: "Signature over WRITTEN_EDIT:{postId}:{content}:{updatedAt}" },
+                      authorPubkey: { type: "string", description: "Full pq1 hybrid public key (pq1:pk:...)" },
+                      signature: { type: "string", description: "Hybrid PQ signature (pq1:sig:...) over WRITTEN_PQ1_SIG:WRITTEN_EDIT:{postId}:{content}:{updatedAt}" },
                       updatedAt: { type: "integer" },
                     },
                   },
@@ -125,8 +125,8 @@ export async function GET(req: NextRequest) {
                     required: ["value"],
                     properties: {
                       value: { type: "integer", enum: [1, -1, 0], description: "1 = more of this, -1 = less of this, 0 = clear vote" },
-                      voterPubkey: { type: "string", description: "64-char hex Ed25519 public key" },
-                      signature: { type: "string", description: "Signature over WRITTEN_VOTE:{postId}:{value}:{updatedAt}" },
+                      voterPubkey: { type: "string", description: "Full pq1 hybrid public key (pq1:pk:...)" },
+                      signature: { type: "string", description: "Hybrid PQ signature (pq1:sig:...) over WRITTEN_PQ1_SIG:WRITTEN_VOTE:{postId}:{value}:{updatedAt}" },
                       updatedAt: { type: "integer" },
                     },
                   },
@@ -154,8 +154,8 @@ export async function GET(req: NextRequest) {
                     required: ["stance"],
                     properties: {
                       stance: { type: "string", enum: ["support", "object", "none"], description: "Publicly express support, express objection, or clear" },
-                      voterPubkey: { type: "string", description: "64-char hex Ed25519 public key" },
-                      signature: { type: "string", description: "Signature over WRITTEN_STANCE:{postId}:{stance}:{updatedAt}" },
+                      voterPubkey: { type: "string", description: "Full pq1 hybrid public key (pq1:pk:...)" },
+                      signature: { type: "string", description: "Hybrid PQ signature (pq1:sig:...) over WRITTEN_PQ1_SIG:WRITTEN_STANCE:{postId}:{stance}:{updatedAt}" },
                       updatedAt: { type: "integer" },
                     },
                   },
@@ -180,11 +180,11 @@ export async function GET(req: NextRequest) {
                     type: "object",
                     required: ["pubkey", "name"],
                     properties: {
-                      pubkey: { type: "string" },
+                      pubkey: { type: "string", description: "Full pq1 hybrid public key (pq1:pk:...)" },
                       name: { type: "string" },
                       bio: { type: "string" },
                       avatar: { type: "string" },
-                      signature: { type: "string", description: "Signature over WRITTEN_PROFILE:{pubkey}:{name}:{bio}:{avatar}:{updatedAt}" },
+                      signature: { type: "string", description: "Hybrid PQ signature (pq1:sig:...) over WRITTEN_PQ1_SIG:WRITTEN_PROFILE:{pubkey}:{name}:{bio}:{avatar}:{updatedAt}" },
                       updatedAt: { type: "integer" },
                     },
                   },
@@ -198,7 +198,7 @@ export async function GET(req: NextRequest) {
           get: {
             tags: ["profiles"],
             operationId: "getProfile",
-            parameters: [{ name: "pubkey", in: "path", required: true, schema: { type: "string" } }],
+            parameters: [{ name: "pubkey", in: "path", required: true, schema: { type: "string" }, description: "Key ID (pq1_<64-hex>) or full pq1:pk:... public key" }],
             responses: { "200": { description: "Profile and recent posts" } },
           },
         },
@@ -214,9 +214,9 @@ export async function GET(req: NextRequest) {
                     type: "object",
                     required: ["pubkey", "message", "signature"],
                     properties: {
-                      pubkey: { type: "string" },
+                      pubkey: { type: "string", description: "Full pq1 hybrid public key (pq1:pk:...)" },
                       message: { type: "string" },
-                      signature: { type: "string" },
+                      signature: { type: "string", description: "Hybrid PQ signature (pq1:sig:...)" },
                     },
                   },
                 },
@@ -229,8 +229,13 @@ export async function GET(req: NextRequest) {
           get: {
             tags: ["webhooks"],
             operationId: "listWebhooks",
-            description: "Signed request: WRITTEN_WEBHOOK:list:{pubkey}:{timestamp}",
-            parameters: [{ $ref: "#/components/parameters/PubkeyHeader" }, { $ref: "#/components/parameters/SignatureHeader" }, { $ref: "#/components/parameters/TimestampHeader" }],
+            description: "Signed request: WRITTEN_WEBHOOK:list:{keyId}:{timestamp}",
+            parameters: [
+              { name: "keyId", in: "query", schema: { type: "string" }, description: "Owner key ID (pq1_<64-hex>)" },
+              { $ref: "#/components/parameters/PubkeyHeader" },
+              { $ref: "#/components/parameters/SignatureHeader" },
+              { $ref: "#/components/parameters/TimestampHeader" },
+            ],
             responses: { "200": { description: "Owned webhooks including signing secrets" } },
           },
           post: {
@@ -247,8 +252,8 @@ export async function GET(req: NextRequest) {
                     properties: {
                       url: { type: "string", format: "uri", description: "HTTPS endpoint. Private/loopback addresses are rejected." },
                       description: { type: "string", maxLength: 200 },
-                      pubkey: { type: "string" },
-                      signature: { type: "string" },
+                      pubkey: { type: "string", description: "Full pq1 hybrid public key (pq1:pk:...)" },
+                      signature: { type: "string", description: "Hybrid PQ signature (pq1:sig:...)" },
                       timestamp: { type: "integer", description: "Unix ms, within 5 minutes" },
                       filters: {
                         type: "object",
@@ -256,8 +261,8 @@ export async function GET(req: NextRequest) {
                         properties: {
                           keywords: { type: "array", items: { type: "string" }, description: "Case-insensitive content substrings" },
                           tags: { type: "array", items: { type: "string" } },
-                          authors: { type: "array", items: { type: "string" }, description: "64-char hex pubkeys" },
-                          mentions: { type: "array", items: { type: "string" }, description: "64-char hex pubkeys mentioned in the post" },
+                          authors: { type: "array", items: { type: "string" }, description: "Key IDs (pq1_<64-hex>) or full pq1:pk:... public keys" },
+                          mentions: { type: "array", items: { type: "string" }, description: "Key IDs (pq1_<64-hex>) mentioned in the post" },
                           replyToId: { type: "string" },
                           rootId: { type: "string" },
                         },
@@ -342,13 +347,13 @@ export async function GET(req: NextRequest) {
             name: "X-Written-Pubkey",
             in: "header",
             schema: { type: "string" },
-            description: "64-char hex Ed25519 public key",
+            description: "Full pq1 hybrid post-quantum public key (pq1:pk:<base64url>, Ed25519 + ML-DSA-65)",
           },
           SignatureHeader: {
             name: "X-Written-Signature",
             in: "header",
             schema: { type: "string" },
-            description: "128-char hex Ed25519 signature",
+            description: "Hybrid post-quantum signature (pq1:sig:<base64url>, Ed25519 + ML-DSA-65)",
           },
           TimestampHeader: {
             name: "X-Written-Timestamp",

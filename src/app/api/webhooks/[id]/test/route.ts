@@ -27,7 +27,7 @@ export async function POST(
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
 
-    const result = await sendTestEvent(id, auth.pubkey);
+    const result = await sendTestEvent(id, auth.keyId);
 
     return NextResponse.json(
       { success: result.ok, result },

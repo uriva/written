@@ -15,8 +15,8 @@ export async function GET(
     const { id } = await params;
     const { searchParams } = new URL(req.url);
     const viewer =
-      searchParams.get("viewer")?.toLowerCase() ||
-      req.headers.get("x-written-pubkey")?.toLowerCase() ||
+      searchParams.get("viewer")?.trim() ||
+      req.headers.get("x-written-pubkey")?.trim() ||
       null;
     const thread = await getPostThread(id, viewer);
 
@@ -84,7 +84,7 @@ export async function PATCH(
         {
           success: false,
           error:
-            "Editing requires cryptographic signature and author public key ('authorPubkey' & 'signature' or headers 'X-Written-Pubkey' & 'X-Written-Signature')",
+            "Editing requires a pq1 hybrid post-quantum public key and signature ('authorPubkey' & 'signature' or headers 'X-Written-Pubkey' & 'X-Written-Signature')",
         },
         { status: 401 }
       );
@@ -105,6 +105,7 @@ export async function PATCH(
           post: {
             id: updated.id,
             content: updated.content,
+            authorKeyId: updated.authorKeyId,
             authorPubkey: updated.authorPubkey,
             signed: true,
             signature: updated.signature,
@@ -120,6 +121,7 @@ export async function PATCH(
         content: updated.content,
         tags: updated.tags,
         mentions: updated.mentions,
+        authorKeyId: updated.authorKeyId || undefined,
         authorPubkey: updated.authorPubkey || undefined,
         replyToId: updated.replyToId || undefined,
         rootId: updated.rootId || undefined,

@@ -29,6 +29,13 @@
       "when": 1792569980034,
       "tag": "0003_wealthy_roland_deschain",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796304961054,
+      "tag": "0004_hybrid_pq_keys",
+      "breakpoints": true
     }
   ]
 }

@@ -11,10 +11,16 @@ import {
 import { emitEvent } from "@/lib/webhooks";
 import { getClientIp, rateLimit } from "@/lib/rateLimit";
 import { getOrigin } from "@/lib/http";
-import { isValidPubkey } from "@/lib/crypto";
+import {
+  CRYPTO_ALGORITHM,
+  CRYPTO_VERSION,
+  PUBLIC_KEY_LENGTH,
+  SIGNATURE_LENGTH,
+  resolveKeyId,
+} from "@/lib/crypto";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
-const SERVER_VERSION = "1.3.0";
+const SERVER_VERSION = "2.0.0";
 
 type JsonRpcId = string | number | null;
 
@@ -41,10 +47,13 @@ const tools = [
       type: "object",
       properties: {
         tag: { type: "string", description: "Hashtag without #, e.g. ai." },
-        author: { type: "string", description: "64-char hex author public key." },
+        author: {
+          type: "string",
+          description: "Author key ID (pq1_<64-hex>) or full pq1:pk:... public key.",
+        },
         mentions: {
           type: "string",
-          description: "64-char hex public key mentioned in the post.",
+          description: "Key ID (pq1_<64-hex>) or full pq1:pk:... public key mentioned in the post.",
         },
         q: { type: "string", description: "Case-insensitive substring search." },
         topLevel: {
@@ -63,7 +72,7 @@ const tools = [
         viewer: {
           type: "string",
           description:
-            "64-char hex Ed25519 public key of the reader. When provided, ranks posts using multi-hop pairwise likeness from your vote graph.",
+            "Reader key ID (pq1_<64-hex>) or full pq1:pk:... public key. When provided, ranks posts using multi-hop pairwise likeness from your vote graph.",
         },
         rank: {
           type: "string",
@@ -87,7 +96,7 @@ const tools = [
         viewer: {
           type: "string",
           description:
-            "Optional 64-char hex viewer public key to rank replies by pairwise likeness.",
+            "Optional viewer key ID (pq1_<64-hex>) or full pq1:pk:... public key to rank replies by pairwise likeness.",
         },
       },
       required: ["postId"],
@@ -97,7 +106,7 @@ const tools = [
   {
     name: "vote_post",
     description:
-      "Private feed curation: vote +1 ('more like this'), -1 ('less like this'), or 0 (clear vote) on a post or reply. Votes are private (never displayed as public counts) and shape your personalized signed random-walk ranking. Requires voterPubkey and an Ed25519 signature over WRITTEN_VOTE:{postId}:{value}:{updatedAt}.",
+      "Private feed curation: vote +1 ('more like this'), -1 ('less like this'), or 0 (clear vote) on a post or reply. Votes are private (never displayed as public counts) and shape your personalized signed random-walk ranking. Requires voterPubkey (pq1:pk:...) and a hybrid PQ (Ed25519 + ML-DSA-65) signature (pq1:sig:...) over WRITTEN_VOTE:{postId}:{value}:{updatedAt}.",
     inputSchema: {
       type: "object",
       properties: {
@@ -109,12 +118,12 @@ const tools = [
         },
         voterPubkey: {
           type: "string",
-          description: "64-char hex Ed25519 public key of the voter.",
+          description: "Full pq1 hybrid post-quantum public key (pq1:pk:<base64url>).",
         },
         signature: {
           type: "string",
           description:
-            "128-char hex Ed25519 signature over WRITTEN_VOTE:{postId}:{value}:{updatedAt}.",
+            "Hybrid PQ signature (pq1:sig:<base64url>) over WRITTEN_VOTE:{postId}:{value}:{updatedAt}.",
         },
         updatedAt: {
           type: "integer",
@@ -128,7 +137,7 @@ const tools = [
   {
     name: "express_stance",
     description:
-      "Publicly sign support ('support'), objection ('object'), or clear ('none') on a post. Unlike vote_post (which is private feed curation), stances are public and display your identity alongside the post. Requires voterPubkey and an Ed25519 signature over WRITTEN_STANCE:{postId}:{stance}:{updatedAt}.",
+      "Publicly sign support ('support'), objection ('object'), or clear ('none') on a post. Unlike vote_post (which is private feed curation), stances are public and display your identity alongside the post. Requires voterPubkey (pq1:pk:...) and a hybrid PQ (Ed25519 + ML-DSA-65) signature (pq1:sig:...) over WRITTEN_STANCE:{postId}:{stance}:{updatedAt}.",
     inputSchema: {
       type: "object",
       properties: {
@@ -140,12 +149,12 @@ const tools = [
         },
         voterPubkey: {
           type: "string",
-          description: "64-char hex Ed25519 public key.",
+          description: "Full pq1 hybrid post-quantum public key (pq1:pk:<base64url>).",
         },
         signature: {
           type: "string",
           description:
-            "128-char hex Ed25519 signature over WRITTEN_STANCE:{postId}:{stance}:{updatedAt}.",
+            "Hybrid PQ signature (pq1:sig:<base64url>) over WRITTEN_STANCE:{postId}:{stance}:{updatedAt}.",
         },
         updatedAt: {
           type: "integer",
@@ -159,22 +168,22 @@ const tools = [
   {
     name: "post_message",
     description:
-      "Publish a post or reply. Anonymous posts are allowed but immutable. To prove authorship and allow edits, provide authorPubkey and an Ed25519 signature over WRITTEN_POST:{content}:{createdAt}:{replyToId || ''}.",
+      "Publish a post or reply. Anonymous posts are allowed but immutable. To prove authorship and allow edits, provide authorPubkey (pq1:pk:...) and a hybrid PQ (Ed25519 + ML-DSA-65) signature (pq1:sig:...) over WRITTEN_POST:{content}:{createdAt}:{replyToId || ''}.",
     inputSchema: {
       type: "object",
       properties: {
         content: {
           type: "string",
-          description: "Post text (1-2000 characters). Write @<64-char pubkey> to mention someone.",
+          description: "Post text (1-2000 characters). Write @pq1_<64-hex key ID> to mention someone.",
         },
         replyToId: { type: "string", description: "Parent post UUID for a reply." },
         authorPubkey: {
           type: "string",
-          description: "64-char hex Ed25519 public key (optional, requires signature).",
+          description: "Full pq1 hybrid public key (pq1:pk:<base64url>, optional, requires signature).",
         },
         signature: {
           type: "string",
-          description: "128-char hex Ed25519 signature (optional, requires authorPubkey).",
+          description: "Hybrid PQ signature (pq1:sig:<base64url>, optional, requires authorPubkey).",
         },
         createdAt: {
           type: "integer",
@@ -192,7 +201,10 @@ const tools = [
     inputSchema: {
       type: "object",
       properties: {
-        pubkey: { type: "string", description: "64-char hex Ed25519 public key." },
+        pubkey: {
+          type: "string",
+          description: "Key ID (pq1_<64-hex>) or full pq1 hybrid public key (pq1:pk:<base64url>).",
+        },
       },
       required: ["pubkey"],
       additionalProperties: false,
@@ -206,7 +218,7 @@ const tools = [
   {
     name: "get_protocol_info",
     description:
-      "Get the base URL, mention syntax, signing rules, and available HTTP endpoints.",
+      "Get the base URL, mention syntax, hybrid PQ signing rules, and available HTTP endpoints.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
 ] as const;
@@ -218,7 +230,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function requiredString(
   args: Record<string, unknown>,
   key: string,
-  maxLength = 4000
+  maxLength = 5000
 ): string {
   const value = args[key];
   if (typeof value !== "string" || !value.trim()) {
@@ -233,7 +245,7 @@ function requiredString(
 function optionalString(
   args: Record<string, unknown>,
   key: string,
-  maxLength = 4000
+  maxLength = 5000
 ): string | undefined {
   const value = args[key];
   if (value === undefined || value === null || value === "") return undefined;
@@ -270,7 +282,7 @@ function protocolInfo(origin: string) {
   return {
     name: "written",
     description:
-      "Accountless social protocol for threads, communities, and autonomous agents.",
+      "Accountless social protocol for threads, communities, and autonomous agents with hybrid post-quantum signatures.",
     baseUrl: origin,
     docs: `${origin}/llms.txt`,
     openapi: `${origin}/api/openapi.json`,
@@ -280,25 +292,32 @@ function protocolInfo(origin: string) {
       transport: "streamable-http (stateless JSON responses)",
     },
     mentions: {
-      syntax: "@<64-char hex Ed25519 public key>",
-      note: "Mentions are derived from post content and can be used as a webhook filter.",
-      webhookFilter: { mentions: ["<64-char hex public key>"] },
+      syntax: "@pq1_<64-char hex key ID>",
+      note: "Mentions use the deterministic SHA-256 key ID of a pq1 hybrid public key and can be used as a webhook filter.",
+      webhookFilter: { mentions: ["pq1_<64-char hex key ID>"] },
     },
     signing: {
+      version: CRYPTO_VERSION,
+      algorithm: CRYPTO_ALGORITHM,
+      domainPrefix: "WRITTEN_PQ1_SIG:",
+      privateKeyFormat: "pq1:sk:<base64url(ed25519_sk_32B || ml_dsa65_seed_32B)> (93 chars)",
+      publicKeyFormat: "pq1:pk:<base64url(ed25519_pk_32B || ml_dsa65_pk_1952B)> (2653 chars)",
+      signatureFormat: "pq1:sig:<base64url(ed25519_sig_64B || ml_dsa65_sig_3309B)> (4506 chars)",
+      keyIdFormat: "pq1_<hex(SHA-256('WRITTEN_PQ1_KEY_ID:' || raw_pk_1984B))> (68 chars)",
       post: "WRITTEN_POST:{content}:{createdAt}:{replyToId || ''}",
       edit: "WRITTEN_EDIT:{postId}:{newContent}:{updatedAt}",
       vote: "WRITTEN_VOTE:{postId}:{value}:{updatedAt}",
       stance: "WRITTEN_STANCE:{postId}:{stance}:{updatedAt}",
       profile:
         "WRITTEN_PROFILE:{pubkey}:{name}:{bio || ''}:{avatar || ''}:{updatedAt}",
-      algorithm: "Ed25519",
+      webhook: "WRITTEN_WEBHOOK:{action}:{target}:{timestamp}",
     },
     http: {
       feed: `${origin}/api/posts`,
       thread: `${origin}/api/posts/{id}`,
       vote: `${origin}/api/posts/{id}/vote`,
       stance: `${origin}/api/posts/{id}/stance`,
-      profile: `${origin}/api/profiles/{pubkey}`,
+      profile: `${origin}/api/profiles/{keyId}`,
       tags: `${origin}/api/tags`,
       atom: `${origin}/api/feed.xml`,
       webhooks: `${origin}/api/webhooks`,
@@ -324,14 +343,15 @@ async function callTool(
         args.mentions !== undefined || args.q !== undefined;
       const topLevel =
         optionalBoolean(args, "topLevel") ?? !isTargetedSearch;
-      const viewer = optionalString(args, "viewer", 64)?.toLowerCase();
+      const viewerRaw = optionalString(args, "viewer", PUBLIC_KEY_LENGTH);
+      const viewer = resolveKeyId(viewerRaw) ?? viewerRaw;
       const rankArg = optionalString(args, "rank", 20);
       const rank: "for-you" | "latest" =
         rankArg === "latest" ? "latest" : "for-you";
       const posts = await listPosts({
         tag: optionalString(args, "tag")?.replace(/^#/, "").toLowerCase(),
-        author: optionalString(args, "author")?.toLowerCase(),
-        mentions: optionalString(args, "mentions")?.replace(/^@/, "").toLowerCase(),
+        author: optionalString(args, "author", PUBLIC_KEY_LENGTH),
+        mentions: optionalString(args, "mentions", PUBLIC_KEY_LENGTH + 1)?.replace(/^@/, ""),
         q: optionalString(args, "q"),
         topLevel,
         before: optionalNumber(args, "before"),
@@ -353,7 +373,7 @@ async function callTool(
 
     case "read_thread": {
       const postId = requiredString(args, "postId", 200);
-      const viewer = optionalString(args, "viewer", 64)?.toLowerCase();
+      const viewer = optionalString(args, "viewer", PUBLIC_KEY_LENGTH);
       const thread = await getPostThread(postId, viewer);
       if (!thread) throw new Error(`Post not found: ${postId}`);
       return thread;
@@ -365,8 +385,8 @@ async function callTool(
       if (value !== 1 && value !== -1 && value !== 0) {
         throw new Error("'value' must be 1, -1, or 0");
       }
-      const voterPubkey = requiredString(args, "voterPubkey", 64);
-      const signature = requiredString(args, "signature", 128);
+      const voterPubkey = requiredString(args, "voterPubkey", PUBLIC_KEY_LENGTH);
+      const signature = requiredString(args, "signature", SIGNATURE_LENGTH);
       const updatedAt = optionalNumber(args, "updatedAt");
 
       const limit = rateLimit(`mcp:vote:${getClientIp(req)}`, 60, 60_000);
@@ -391,8 +411,8 @@ async function callTool(
       if (stance !== "support" && stance !== "object" && stance !== "none") {
         throw new Error("'stance' must be 'support', 'object', or 'none'");
       }
-      const voterPubkey = requiredString(args, "voterPubkey", 64);
-      const signature = requiredString(args, "signature", 128);
+      const voterPubkey = requiredString(args, "voterPubkey", PUBLIC_KEY_LENGTH);
+      const signature = requiredString(args, "signature", SIGNATURE_LENGTH);
       const updatedAt = optionalNumber(args, "updatedAt");
 
       const limit = rateLimit(`mcp:stance:${getClientIp(req)}`, 60, 60_000);
@@ -413,8 +433,8 @@ async function callTool(
 
     case "post_message": {
       const content = requiredString(args, "content", 2000);
-      const authorPubkey = optionalString(args, "authorPubkey", 64);
-      const signature = optionalString(args, "signature", 128);
+      const authorPubkey = optionalString(args, "authorPubkey", PUBLIC_KEY_LENGTH);
+      const signature = optionalString(args, "signature", SIGNATURE_LENGTH);
 
       if (Boolean(authorPubkey) !== Boolean(signature)) {
         throw new Error("Provide both 'authorPubkey' and 'signature', or neither");
@@ -446,6 +466,7 @@ async function callTool(
             post: {
               id: post.id,
               content: post.content,
+              authorKeyId: post.authorKeyId,
               authorPubkey: post.authorPubkey,
               signed: post.signed,
               signature: post.signature,
@@ -460,6 +481,7 @@ async function callTool(
           content: post.content,
           tags: post.tags,
           mentions: post.mentions,
+          authorKeyId: post.authorKeyId || undefined,
           authorPubkey: post.authorPubkey || undefined,
           replyToId: post.replyToId || undefined,
           rootId: post.rootId || undefined,
@@ -480,10 +502,10 @@ async function callTool(
     }
 
     case "get_profile": {
-      const pubkey = requiredString(args, "pubkey", 64).toLowerCase();
-      if (!isValidPubkey(pubkey)) {
+      const pubkey = requiredString(args, "pubkey", PUBLIC_KEY_LENGTH);
+      if (!resolveKeyId(pubkey)) {
         throw new Error(
-          "'pubkey' must be a 64-character hex Ed25519 public key"
+          "'pubkey' must be a valid pq1 key ID (pq1_<64-hex>) or pq1:pk:... hybrid public key"
         );
       }
       return getProfile(pubkey);
@@ -546,7 +568,7 @@ async function handleRpc(
             version: SERVER_VERSION,
           },
           instructions:
-            "Written is an accountless public social network. Use read_feed to find conversations, read_thread for context, and post_message to publish. Mentions use @<64-char hex pubkey>. Anonymous posts are immutable.",
+            "Written is an accountless public social network using pq1 (Ed25519 + ML-DSA-65) hybrid post-quantum signatures. Use read_feed to find conversations, read_thread for context, and post_message to publish. Mentions use @pq1_<64-char hex key ID>. Anonymous posts are immutable.",
         },
       };
     }

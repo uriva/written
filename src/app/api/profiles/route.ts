@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
         type: "profile.updated",
         data: {
           profile: {
+            keyId: profile.keyId,
             pubkey: profile.pubkey,
             name: profile.name,
             bio: profile.bio || null,
@@ -61,6 +62,7 @@ export async function POST(req: NextRequest) {
           },
         },
         content: `${profile.name} ${profile.bio || ""}`.trim(),
+        authorKeyId: profile.keyId,
         authorPubkey: profile.pubkey,
       },
       { origin: getOrigin(req) }

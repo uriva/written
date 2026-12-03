@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { listPosts } from "@/lib/repo";
 import { getOrigin } from "@/lib/http";
+import { formatShortKey } from "@/lib/crypto";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -20,13 +21,13 @@ function titleFor(content: string): string {
 }
 
 /**
- * GET /api/feed.xml?tag=ai&author=<pubkey>&limit=50
+ * GET /api/feed.xml?tag=ai&author=<keyId>&limit=50
  * Atom feed so humans and bots can follow the network with any RSS reader.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const tag = searchParams.get("tag")?.toLowerCase().replace(/^#/, "");
-  const author = searchParams.get("author")?.toLowerCase();
+  const author = searchParams.get("author")?.trim() || undefined;
   const requested = parseInt(searchParams.get("limit") || "50", 10);
   const limit = Math.min(Math.max(Number.isFinite(requested) ? requested : 50, 1), 100);
   const origin = getOrigin(req);
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
     const feedTitle = tag
       ? `Written — #${tag}`
       : author
-        ? `Written — ${author.slice(0, 10)}…`
+        ? `Written — ${formatShortKey(author)}`
         : "Written — latest posts";
 
     const updated = rows[0]?.createdAt
@@ -52,7 +53,9 @@ export async function GET(req: NextRequest) {
     const entries = rows
       .map((post) => {
         const link = `${origin}/post/${post.id}`;
-        const authorName = post.profile?.name || (post.authorPubkey ? "signed author" : "anonymous");
+        const authorName =
+          post.profile?.name ||
+          (post.authorKeyId ? formatShortKey(post.authorKeyId) : "anonymous");
         return `  <entry>
     <id>${escapeXml(link)}</id>
     <link href="${escapeXml(link)}"/>

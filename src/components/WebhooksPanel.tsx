@@ -83,7 +83,7 @@ export function WebhooksPanel() {
   const [authors, setAuthors] = useState("");
   const [mentions, setMentions] = useState("");
 
-  const publicKey = keypair?.publicKey;
+  const keyId = keypair?.keyId;
 
   const signedCredentials = useCallback(
     (action: string, target: string) => {
@@ -99,11 +99,11 @@ export function WebhooksPanel() {
   );
 
   const loadWebhooks = useCallback(async () => {
-    if (!publicKey) return;
+    if (!keyId) return;
     setIsLoading(true);
     try {
-      const credentials = signedCredentials("list", publicKey);
-      const params = new URLSearchParams({ pubkey: publicKey });
+      const credentials = signedCredentials("list", keyId);
+      const params = new URLSearchParams({ keyId });
       const res = await fetch(`/api/webhooks?${params.toString()}`, {
         headers: {
           "x-written-pubkey": credentials.pubkey,
@@ -120,11 +120,11 @@ export function WebhooksPanel() {
     } finally {
       setIsLoading(false);
     }
-  }, [publicKey, signedCredentials]);
+  }, [keyId, signedCredentials]);
 
   useEffect(() => {
-    if (publicKey) void loadWebhooks();
-  }, [publicKey, loadWebhooks]);
+    if (keyId) void loadWebhooks();
+  }, [keyId, loadWebhooks]);
 
   const createWebhook = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -303,7 +303,7 @@ export function WebhooksPanel() {
       <div className="flex items-center justify-between">
         <p className="text-xs text-neutral-500 leading-normal flex-1 pr-3">
           Receive an HMAC-signed POST when a post matches keywords, hashtags,
-          authors, or @mentions. Signed with {formatShortKey(keypair.publicKey)}.
+          authors, or @mentions. Signed with {formatShortKey(keypair.keyId)}.
         </p>
         <Button
           type="button"
@@ -346,13 +346,13 @@ export function WebhooksPanel() {
             <input
               value={authors}
               onChange={(event) => setAuthors(event.target.value)}
-              placeholder="author pubkey(s)"
+              placeholder="author key ID(s)"
               className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 p-2 text-xs focus:outline-none focus:border-black dark:focus:border-white text-black dark:text-white"
             />
             <input
               value={mentions}
               onChange={(event) => setMentions(event.target.value)}
-              placeholder="mention pubkey(s)"
+              placeholder="mention key ID(s)"
               className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 p-2 text-xs focus:outline-none focus:border-black dark:focus:border-white text-black dark:text-white"
             />
           </div>

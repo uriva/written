@@ -113,7 +113,7 @@ export function Header({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => onOpenProfile(keypair?.publicKey)}
+            onClick={() => onOpenProfile(keypair?.keyId)}
             className="h-8 px-2 text-xs text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white rounded-none"
             title="My Profile"
           >

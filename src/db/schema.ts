@@ -13,6 +13,7 @@ import type { NormalizedWebhookFilters } from "../lib/webhookTypes";
 export interface EditHistoryEntry {
   content: string;
   signature: string | null;
+  authorKeyId?: string | null;
   authorPubkey: string | null;
   updatedAt: number;
   editSignature: string;
@@ -23,7 +24,11 @@ export const posts = pgTable(
   {
     id: text("id").primaryKey(),
     content: text("content").notNull(),
+    /** Indexed 68-char hybrid PQ key ID (`pq1_<64-hex>`). */
+    authorKeyId: text("author_key_id"),
+    /** Unindexed full hybrid PQ public key (`pq1:pk:<base64url>`, 2653 chars). */
     authorPubkey: text("author_pubkey"),
+    /** Unindexed full hybrid PQ signature (`pq1:sig:<base64url>`, 4506 chars). */
     signature: text("signature"),
     signed: boolean("signed").notNull().default(false),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -31,6 +36,7 @@ export const posts = pgTable(
     replyToId: text("reply_to_id"),
     rootId: text("root_id"),
     tags: text("tags").array().notNull().default([]),
+    /** Array of mentioned `pq1_<64-hex>` key IDs. */
     mentions: text("mentions").array().notNull().default([]),
     editHistory: jsonb("edit_history")
       .$type<EditHistoryEntry[]>()
@@ -39,7 +45,7 @@ export const posts = pgTable(
   },
   (table) => [
     index("posts_created_at_idx").on(table.createdAt),
-    index("posts_author_idx").on(table.authorPubkey),
+    index("posts_author_key_id_idx").on(table.authorKeyId),
     index("posts_reply_to_idx").on(table.replyToId),
     index("posts_root_idx").on(table.rootId),
     index("posts_tags_idx").using("gin", table.tags),
@@ -50,7 +56,10 @@ export const posts = pgTable(
 export const profiles = pgTable(
   "profiles",
   {
-    pubkey: text("pubkey").primaryKey(),
+    /** Primary key: 68-char hybrid PQ key ID (`pq1_<64-hex>`). */
+    keyId: text("key_id").primaryKey(),
+    /** Unindexed full hybrid PQ public key (`pq1:pk:<base64url>`). */
+    pubkey: text("pubkey").notNull(),
     name: text("name").notNull(),
     bio: text("bio"),
     avatar: text("avatar"),
@@ -74,6 +83,7 @@ export const webhooks = pgTable(
   "webhooks",
   {
     id: text("id").primaryKey(),
+    ownerKeyId: text("owner_key_id").notNull(),
     ownerPubkey: text("owner_pubkey").notNull(),
     url: text("url").notNull(),
     secret: text("secret").notNull(),
@@ -87,7 +97,7 @@ export const webhooks = pgTable(
     disabledReason: text("disabled_reason"),
   },
   (table) => [
-    index("webhooks_owner_idx").on(table.ownerPubkey),
+    index("webhooks_owner_idx").on(table.ownerKeyId),
     index("webhooks_active_idx").on(table.active),
   ]
 );
@@ -97,7 +107,7 @@ export const webhookDeliveries = pgTable(
   {
     id: text("id").primaryKey(),
     webhookId: text("webhook_id").notNull(),
-    ownerPubkey: text("owner_pubkey").notNull(),
+    ownerKeyId: text("owner_key_id").notNull(),
     event: text("event").notNull(),
     payload: text("payload").notNull(),
     status: text("status").notNull().default("pending"),
@@ -119,15 +129,16 @@ export const votes = pgTable(
   "votes",
   {
     postId: text("post_id").notNull(),
+    voterKeyId: text("voter_key_id").notNull(),
     voterPubkey: text("voter_pubkey").notNull(),
     value: integer("value").notNull(), // +1 ("more of this") or -1 ("less of this")
     signature: text("signature").notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.postId, table.voterPubkey] }),
+    primaryKey({ columns: [table.postId, table.voterKeyId] }),
     index("votes_post_idx").on(table.postId),
-    index("votes_voter_idx").on(table.voterPubkey),
+    index("votes_voter_idx").on(table.voterKeyId),
     index("votes_updated_at_idx").on(table.updatedAt),
   ]
 );
@@ -136,14 +147,15 @@ export const stances = pgTable(
   "stances",
   {
     postId: text("post_id").notNull(),
+    voterKeyId: text("voter_key_id").notNull(),
     voterPubkey: text("voter_pubkey").notNull(),
     stance: text("stance").notNull(), // "support" | "object"
     signature: text("signature").notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.postId, table.voterPubkey] }),
+    primaryKey({ columns: [table.postId, table.voterKeyId] }),
     index("stances_post_idx").on(table.postId),
-    index("stances_voter_idx").on(table.voterPubkey),
+    index("stances_voter_idx").on(table.voterKeyId),
   ]
 );

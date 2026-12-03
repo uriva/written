@@ -43,7 +43,7 @@ export default function PostDetailPage({
     grandParent: grandParentPost,
     isLoading,
     refresh,
-  } = usePostThread(id, keypair?.publicKey || null);
+  } = usePostThread(id, keypair?.keyId || null);
 
   const replies = focalPost?.replies ?? [];
 

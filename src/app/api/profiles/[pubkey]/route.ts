@@ -10,18 +10,21 @@ export async function GET(
 ) {
   try {
     const { pubkey } = await params;
-    const cleanPubkey = pubkey.toLowerCase().trim();
+    const rawIdentifier = decodeURIComponent(pubkey).trim();
     const {
+      keyId,
+      pubkey: fullPubkey,
       profile,
       postCount,
       recentPosts,
       mentionCount,
       mentionedPosts,
-    } = await getProfile(cleanPubkey);
+    } = await getProfile(rawIdentifier);
 
     return NextResponse.json({
       success: true,
-      pubkey: cleanPubkey,
+      keyId,
+      pubkey: fullPubkey,
       profile: profile
         ? {
             name: profile.name,
@@ -40,6 +43,8 @@ export async function GET(
         signed: post.signed,
         tags: post.tags,
         mentions: post.mentions,
+        authorKeyId: post.authorKeyId,
+        authorPubkey: post.authorPubkey,
       })),
       mentionedPosts: mentionedPosts.map((post) => ({
         id: post.id,
@@ -49,6 +54,7 @@ export async function GET(
         signed: post.signed,
         tags: post.tags,
         mentions: post.mentions,
+        authorKeyId: post.authorKeyId,
         authorPubkey: post.authorPubkey,
         profile: post.profile,
       })),

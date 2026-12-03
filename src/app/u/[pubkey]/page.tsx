@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getProfile } from "@/lib/repo";
-import { formatShortKey, isValidPubkey } from "@/lib/crypto";
+import { formatShortKey, resolveKeyId } from "@/lib/crypto";
 
 export const dynamic = "force-dynamic";
 
-async function loadProfile(pubkey: string) {
-  return getProfile(pubkey);
+async function loadProfile(keyId: string) {
+  return getProfile(keyId);
 }
 
 export async function generateMetadata({
@@ -16,12 +16,12 @@ export async function generateMetadata({
   params: Promise<{ pubkey: string }>;
 }): Promise<Metadata> {
   const { pubkey } = await params;
-  const clean = pubkey.toLowerCase();
-  if (!isValidPubkey(clean)) return { title: "Profile — written" };
+  const keyId = resolveKeyId(decodeURIComponent(pubkey));
+  if (!keyId) return { title: "Profile — written" };
 
   try {
-    const { profile } = await loadProfile(clean);
-    const name = profile?.name || formatShortKey(clean);
+    const { profile } = await loadProfile(keyId);
+    const name = profile?.name || formatShortKey(keyId);
     return {
       title: `${name} — written`,
       description: profile?.bio || `Posts by ${name} on the Written protocol.`,
@@ -37,12 +37,18 @@ export default async function ProfilePage({
   params: Promise<{ pubkey: string }>;
 }) {
   const { pubkey } = await params;
-  const clean = pubkey.toLowerCase();
-  if (!isValidPubkey(clean)) notFound();
+  const keyId = resolveKeyId(decodeURIComponent(pubkey));
+  if (!keyId) notFound();
 
-  const { profile, postCount, recentPosts, mentionCount, mentionedPosts } =
-    await loadProfile(clean);
-  const name = profile?.name || formatShortKey(clean);
+  const {
+    pubkey: fullPubkey,
+    profile,
+    postCount,
+    recentPosts,
+    mentionCount,
+    mentionedPosts,
+  } = await loadProfile(keyId);
+  const name = profile?.name || formatShortKey(keyId);
 
   return (
     <div className="min-h-screen bg-white dark:bg-black text-black dark:text-white font-sans selection:bg-black selection:text-white dark:selection:bg-white dark:selection:text-black">
@@ -81,13 +87,25 @@ export default async function ProfilePage({
                 {profile.bio}
               </p>
             )}
-            <p className="font-mono text-[11px] text-neutral-400 mt-2 break-all">{clean}</p>
+            <p className="font-mono text-[11px] text-neutral-400 mt-2 break-all">
+              {keyId}
+            </p>
             <p className="font-mono text-[11px] text-neutral-400 mt-1">
-              {profile ? "profile signed" : "no public profile"} ·{" "}
-              <a href={`/api/profiles/${clean}`} className="underline">
+              {profile ? "profile signed (pq1)" : "no public profile"} ·{" "}
+              <a href={`/api/profiles/${encodeURIComponent(keyId)}`} className="underline">
                 JSON
               </a>
             </p>
+            {fullPubkey && (
+              <details className="mt-2 font-mono text-[11px] text-neutral-400">
+                <summary className="cursor-pointer hover:text-black dark:hover:text-white">
+                  Hybrid PQ public key (Ed25519 + ML-DSA-65)
+                </summary>
+                <p className="mt-1 p-2 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 break-all max-h-32 overflow-y-auto select-all">
+                  {fullPubkey}
+                </p>
+              </details>
+            )}
           </div>
         </section>
 
@@ -133,8 +151,8 @@ export default async function ProfilePage({
                     <div className="flex items-center gap-3 mt-2 font-mono text-[11px] text-neutral-400">
                       <span>
                         {post.profile?.name ||
-                          (post.authorPubkey
-                            ? formatShortKey(post.authorPubkey)
+                          (post.authorKeyId || post.authorPubkey
+                            ? formatShortKey(post.authorKeyId || post.authorPubkey)
                             : "anonymous")}
                       </span>
                       <time dateTime={new Date(post.createdAt).toISOString()}>

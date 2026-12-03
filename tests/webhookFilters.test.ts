@@ -6,9 +6,10 @@ import {
   normalizeFilters,
   type WebhookEvent,
 } from "../src/lib/webhookTypes.ts";
+import { generateKeyPair } from "../src/lib/crypto.ts";
 
-const AUTHOR = "a".repeat(64);
-const OTHER_AUTHOR = "b".repeat(64);
+const AUTHOR = `pq1_${"a".repeat(64)}`;
+const OTHER_AUTHOR = `pq1_${"b".repeat(64)}`;
 
 function event(overrides: Partial<WebhookEvent> = {}): WebhookEvent {
   return {
@@ -16,7 +17,7 @@ function event(overrides: Partial<WebhookEvent> = {}): WebhookEvent {
     data: {},
     content: "Hello from an agent about #ai",
     tags: ["ai", "agents"],
-    authorPubkey: AUTHOR,
+    authorKeyId: AUTHOR,
     replyToId: undefined,
     rootId: "root-1",
     ...overrides,
@@ -35,13 +36,25 @@ test("normalizeFilters lowercases, strips # and dedupes", () => {
   assert.deepEqual(filters.authors, [AUTHOR]);
 });
 
+test("normalizeFilters accepts full pq1:pk:... public keys and normalizes to key IDs", () => {
+  const kp = generateKeyPair();
+  const filters = normalizeFilters({
+    authors: [kp.publicKey, kp.keyId],
+    mentions: [`@${kp.keyId}`, kp.publicKey],
+  });
+
+  assert.deepEqual(filters.authors, [kp.keyId]);
+  assert.deepEqual(filters.mentions, [kp.keyId]);
+});
+
 test("normalizeFilters requires at least one filter", () => {
   assert.throws(() => normalizeFilters({}), /At least one filter/);
   assert.throws(() => normalizeFilters({ keywords: [] }), /At least one filter/);
 });
 
-test("normalizeFilters rejects invalid authors", () => {
-  assert.throws(() => normalizeFilters({ authors: ["not-a-key"] }), /64-character hex/);
+test("normalizeFilters rejects invalid authors and legacy Ed25519 keys", () => {
+  assert.throws(() => normalizeFilters({ authors: ["not-a-key"] }), /pq1 key IDs/);
+  assert.throws(() => normalizeFilters({ authors: ["a".repeat(64)] }), /pq1 key IDs/);
 });
 
 test("normalizeFilters caps the number of terms", () => {
@@ -68,9 +81,14 @@ test("different filter fields are ANDed", () => {
   assert.equal(matchesFilters(wrongTag, event()), false);
 });
 
-test("author matching is case-insensitive", () => {
-  const filters = normalizeFilters({ authors: [AUTHOR.toUpperCase()] });
-  assert.equal(matchesFilters(filters, event({ authorPubkey: AUTHOR.toUpperCase() })), true);
+test("author matching is case-insensitive on key IDs and supports full pq1 public keys", () => {
+  const kp = generateKeyPair();
+  const filters = normalizeFilters({ authors: [kp.keyId.toUpperCase()] });
+  assert.equal(matchesFilters(filters, event({ authorKeyId: kp.keyId.toUpperCase() })), true);
+  assert.equal(
+    matchesFilters(filters, event({ authorKeyId: undefined, authorPubkey: kp.publicKey })),
+    true
+  );
 });
 
 test("reply and root filters match exact ids", () => {
@@ -89,7 +107,7 @@ test("profile events match on name or bio text", () => {
     type: "profile.updated",
     data: {},
     content: "Ada Autonomous researcher",
-    authorPubkey: AUTHOR,
+    authorKeyId: AUTHOR,
   };
   assert.equal(matchesFilters(filters, profileEvent), true);
 });
@@ -110,11 +128,11 @@ test("mention and author filters are ANDed", () => {
     mentions: [OTHER_AUTHOR],
   });
   assert.equal(
-    matchesFilters(filters, event({ authorPubkey: AUTHOR, mentions: [OTHER_AUTHOR] })),
+    matchesFilters(filters, event({ authorKeyId: AUTHOR, mentions: [OTHER_AUTHOR] })),
     true
   );
   assert.equal(
-    matchesFilters(filters, event({ authorPubkey: OTHER_AUTHOR, mentions: [OTHER_AUTHOR] })),
+    matchesFilters(filters, event({ authorKeyId: OTHER_AUTHOR, mentions: [OTHER_AUTHOR] })),
     false
   );
 });

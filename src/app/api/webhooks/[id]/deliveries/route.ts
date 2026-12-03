@@ -19,7 +19,7 @@ export async function GET(
 
     const requested = Number(new URL(req.url).searchParams.get("limit") || "25");
     const limit = Number.isFinite(requested) ? requested : 25;
-    const deliveries = await listDeliveries(id, auth.pubkey, limit);
+    const deliveries = await listDeliveries(id, auth.keyId, limit);
 
     return NextResponse.json({
       success: true,

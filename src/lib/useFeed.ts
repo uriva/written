@@ -6,6 +6,7 @@ import type { PostItem } from "@/components/PostCard";
 interface ApiPost {
   id: string;
   content: string;
+  authorKeyId?: string | null;
   authorPubkey?: string | null;
   signed?: boolean;
   signature?: string | null;
@@ -24,14 +25,15 @@ interface ApiPost {
   supportCount?: number;
   objectCount?: number;
   viewerStance?: "support" | "object" | null;
-  supporters?: Array<{ pubkey: string; name: string | null }>;
-  objectors?: Array<{ pubkey: string; name: string | null }>;
+  supporters?: Array<{ keyId: string; name: string | null }>;
+  objectors?: Array<{ keyId: string; name: string | null }>;
 }
 
 export function mapApiPost(post: ApiPost): PostItem {
   return {
     id: post.id,
     content: post.content,
+    authorKeyId: post.authorKeyId || null,
     authorPubkey: post.authorPubkey || null,
     signed: Boolean(post.signed),
     signature: post.signature || null,

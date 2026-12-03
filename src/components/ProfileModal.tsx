@@ -2,7 +2,12 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useIdentity } from "@/lib/useIdentity";
-import { buildProfileCanonicalMessage, signPayload } from "@/lib/crypto";
+import {
+  buildProfileCanonicalMessage,
+  formatShortKey,
+  resolveKeyId,
+  signPayload,
+} from "@/lib/crypto";
 import { pubkeyToFriendlyName, getAuthorInitials } from "@/lib/nameGenerator";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -43,15 +48,15 @@ export function ProfileModal({
   const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const isOwner =
-    keypair?.publicKey &&
-    pubkey &&
-    keypair.publicKey.toLowerCase() === pubkey.toLowerCase();
+  const targetKeyId = resolveKeyId(pubkey) || pubkey;
 
-  const fetchProfile = async (targetPubkey: string) => {
+  const isOwner =
+    Boolean(keypair?.keyId && targetKeyId && keypair.keyId === targetKeyId);
+
+  const fetchProfile = async (targetIdentifier: string) => {
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/profiles/${targetPubkey}`);
+      const res = await fetch(`/api/profiles/${encodeURIComponent(targetIdentifier)}`);
       const data = await res.json();
       if (data.success) {
         setProfileData(data);
@@ -69,18 +74,18 @@ export function ProfileModal({
   };
 
   useEffect(() => {
-    if (pubkey && isOpen) {
+    if (targetKeyId && isOpen) {
       setIsEditing(false);
-      fetchProfile(pubkey);
+      fetchProfile(targetKeyId);
     }
-  }, [pubkey, isOpen]);
+  }, [targetKeyId, isOpen]);
 
-  if (!pubkey) return null;
+  if (!pubkey || !targetKeyId) return null;
 
   const handleCopyPubkey = () => {
-    navigator.clipboard.writeText(pubkey);
+    navigator.clipboard.writeText(targetKeyId);
     setCopiedKey(true);
-    toast.success("Identifier copied");
+    toast.success("Key ID copied");
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
@@ -175,7 +180,7 @@ export function ProfileModal({
       updateLocalProfile(name.trim(), bio.trim(), avatar.trim());
       toast.success("Profile saved");
       setIsEditing(false);
-      fetchProfile(keypair.publicKey);
+      fetchProfile(keypair.keyId);
     } catch (err: any) {
       toast.error(err.message || "Failed to save profile");
     } finally {
@@ -410,15 +415,15 @@ export function ProfileModal({
                 <div className="mt-2 flex items-center gap-2">
                   <button
                     onClick={handleCopyPubkey}
-                    className="text-xs text-neutral-500 hover:text-black dark:hover:text-white flex items-center gap-1 border border-neutral-200 dark:border-neutral-800 px-2 py-0.5 transition-colors"
-                    title="Copy identifier"
+                    className="text-xs text-neutral-500 hover:text-black dark:hover:text-white flex items-center gap-1 border border-neutral-200 dark:border-neutral-800 px-2 py-0.5 transition-colors font-mono"
+                    title={targetKeyId}
                   >
                     {copiedKey ? (
                       <Check className="w-3 h-3 text-emerald-500" />
                     ) : (
                       <Copy className="w-3 h-3" />
                     )}
-                    <span>{copiedKey ? "Key Copied" : "Copy Key"}</span>
+                    <span>{copiedKey ? "Key ID Copied" : formatShortKey(targetKeyId)}</span>
                   </button>
                 </div>
               </div>
@@ -442,7 +447,8 @@ export function ProfileModal({
                       key={post.id}
                       post={{
                         ...post,
-                        authorPubkey: pubkey,
+                        authorKeyId: post.authorKeyId ?? targetKeyId,
+                        authorPubkey: post.authorPubkey ?? profileData?.pubkey ?? null,
                         profile: profileData?.profile,
                       }}
                       onSelectTag={onSelectTag}

@@ -8,8 +8,8 @@ import React, {
   useCallback,
 } from "react";
 import {
+  createKeyPairFromPrivateKey,
   generateKeyPair,
-  getPublicKeyFromPrivateKey,
   isValidPrivateKey,
   KeyPair,
 } from "./crypto";
@@ -24,12 +24,12 @@ interface IdentityContextType {
   profileAvatar: string;
   isInitialized: boolean;
   generateNewKey: () => KeyPair;
-  importPrivateKey: (hex: string) => boolean;
+  importPrivateKey: (secretKey: string) => boolean;
   clearKey: () => void;
   updateLocalProfile: (name: string, bio: string, avatar: string) => void;
 }
 
-const STORAGE_KEY_PAIR = "written_keypair_v1";
+const STORAGE_KEY_PAIR = "written_keypair_pq1_v2";
 const STORAGE_SIGNED_MODE = "written_signed_mode_v1";
 const STORAGE_PROFILE = "written_profile_v1";
 
@@ -43,14 +43,21 @@ export function IdentityProvider({ children }: { children: React.ReactNode }) {
   const [profileAvatar, setProfileAvatar] = useState<string>("");
   const [isInitialized, setIsInitialized] = useState<boolean>(false);
 
-  // Initialize from localStorage or generate automatically on first load
+  // Initialize from localStorage or generate a fresh pq1 hybrid keypair on first load
   useEffect(() => {
     try {
       const stored = localStorage.getItem(STORAGE_KEY_PAIR);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (parsed.privateKey && parsed.publicKey) {
-          setKeypair(parsed);
+        if (parsed?.privateKey && isValidPrivateKey(parsed.privateKey)) {
+          const hydrated = createKeyPairFromPrivateKey(parsed.privateKey);
+          if (
+            parsed.publicKey !== hydrated.publicKey ||
+            parsed.keyId !== hydrated.keyId
+          ) {
+            localStorage.setItem(STORAGE_KEY_PAIR, JSON.stringify(hydrated));
+          }
+          setKeypair(hydrated);
         } else {
           const fresh = generateKeyPair();
           localStorage.setItem(STORAGE_KEY_PAIR, JSON.stringify(fresh));
@@ -102,25 +109,23 @@ export function IdentityProvider({ children }: { children: React.ReactNode }) {
       // ignore
     }
     setKeypair(fresh);
-    toast.success("Generated new cryptographic keypair");
+    toast.success("Generated new hybrid post-quantum (Ed25519 + ML-DSA-65) keypair");
     return fresh;
   }, []);
 
-  const importPrivateKey = useCallback((hex: string): boolean => {
-    const clean = hex.trim().replace(/^0x/, "");
+  const importPrivateKey = useCallback((secretKey: string): boolean => {
+    const clean = secretKey.trim();
     if (!isValidPrivateKey(clean)) {
-      toast.error("Invalid Ed25519 private key. Must be a 64-character hex string.");
+      toast.error(
+        "Invalid hybrid post-quantum private key. Expected a pq1:sk:... key (93 characters)."
+      );
       return false;
     }
     try {
-      const pubkey = getPublicKeyFromPrivateKey(clean);
-      const kp: KeyPair = {
-        privateKey: clean,
-        publicKey: pubkey,
-      };
+      const kp = createKeyPairFromPrivateKey(clean);
       localStorage.setItem(STORAGE_KEY_PAIR, JSON.stringify(kp));
       setKeypair(kp);
-      toast.success("Imported private key successfully");
+      toast.success("Imported hybrid post-quantum private key successfully");
       return true;
     } catch (e: any) {
       toast.error(`Import failed: ${e.message}`);

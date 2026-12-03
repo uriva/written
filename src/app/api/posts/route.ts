@@ -3,6 +3,7 @@ import { createPostServer, listPosts } from "@/lib/repo";
 import { emitEvent } from "@/lib/webhooks";
 import { getClientIp, rateLimit } from "@/lib/rateLimit";
 import { getOrigin } from "@/lib/http";
+import { resolveKeyId } from "@/lib/crypto";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -17,8 +18,8 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const tag = searchParams.get("tag")?.toLowerCase().replace(/^#/, "");
-    const author = searchParams.get("author")?.toLowerCase();
-    const mentions = searchParams.get("mentions")?.replace(/^@/, "").toLowerCase();
+    const author = searchParams.get("author")?.trim() || undefined;
+    const mentions = searchParams.get("mentions")?.replace(/^@/, "").trim() || undefined;
     const replyToParam = searchParams.get("replyTo");
     const replyTo =
       replyToParam === null ? undefined : replyToParam.trim() || null;
@@ -35,10 +36,11 @@ export async function GET(req: NextRequest) {
       searchParams.get("order") === "asc" || (since && !searchParams.get("order"))
         ? "asc"
         : "desc";
-    const viewer =
-      searchParams.get("viewer")?.toLowerCase() ||
-      req.headers.get("x-written-pubkey")?.toLowerCase() ||
+    const rawViewer =
+      searchParams.get("viewer")?.trim() ||
+      req.headers.get("x-written-pubkey")?.trim() ||
       null;
+    const viewer = resolveKeyId(rawViewer);
     const rankParam = searchParams.get("rank");
     const rank: "for-you" | "latest" =
       rankParam === "latest" ? "latest" : "for-you";
@@ -69,6 +71,7 @@ export async function GET(req: NextRequest) {
       posts: results.map((post) => ({
         id: post.id,
         content: post.content,
+        authorKeyId: post.authorKeyId,
         authorPubkey: post.authorPubkey,
         signed: post.signed,
         signature: post.signature,
@@ -143,6 +146,7 @@ export async function POST(req: NextRequest) {
           post: {
             id: post.id,
             content: post.content,
+            authorKeyId: post.authorKeyId,
             authorPubkey: post.authorPubkey,
             signed: post.signed,
             signature: post.signature,
@@ -157,6 +161,7 @@ export async function POST(req: NextRequest) {
         content: post.content,
         tags: post.tags,
         mentions: post.mentions,
+        authorKeyId: post.authorKeyId || undefined,
         authorPubkey: post.authorPubkey || undefined,
         replyToId: post.replyToId || undefined,
         rootId: post.rootId || undefined,

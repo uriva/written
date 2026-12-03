@@ -1,8 +1,9 @@
+import { PUBLIC_KEY_LENGTH, resolveKeyId } from "./crypto.ts";
+
 /**
  * Shared webhook types, filter normalization and matching.
  *
- * This module is intentionally dependency-free so it can be unit tested
- * without a database connection.
+ * This module has no database dependencies so it can be unit tested directly.
  */
 
 export const WEBHOOK_EVENT_TYPES = [
@@ -19,9 +20,9 @@ export interface WebhookFilters {
   keywords?: string[];
   /** Hashtags (with or without a leading #). */
   tags?: string[];
-  /** 64-char hex Ed25519 public keys. */
+  /** Hybrid PQ key IDs (`pq1_<64-hex>`) or full `pq1:pk:...` public keys. */
   authors?: string[];
-  /** Only events whose text mentions one of these 64-char hex public keys. */
+  /** Only events whose text mentions one of these key IDs (`pq1_<64-hex>`) or full public keys. */
   mentions?: string[];
   /** Only events that are direct replies to this post id. */
   replyToId?: string;
@@ -32,7 +33,9 @@ export interface WebhookFilters {
 export interface NormalizedWebhookFilters {
   keywords: string[];
   tags: string[];
+  /** Normalized `pq1_<64-hex>` key IDs. */
   authors: string[];
+  /** Normalized `pq1_<64-hex>` key IDs. */
   mentions: string[];
   replyToId?: string;
   rootId?: string;
@@ -45,6 +48,7 @@ export const MAX_TAG_LENGTH = 64;
 export interface WebhookPost {
   id: string;
   content: string;
+  authorKeyId?: string | null;
   authorPubkey: string | null;
   signed: boolean;
   signature?: string | null;
@@ -63,6 +67,7 @@ export interface WebhookPost {
 }
 
 export interface WebhookProfile {
+  keyId: string;
   pubkey: string;
   name: string;
   bio?: string | null;
@@ -84,6 +89,7 @@ export interface WebhookEvent {
   content?: string;
   tags?: string[];
   mentions?: string[];
+  authorKeyId?: string;
   authorPubkey?: string;
   replyToId?: string;
   rootId?: string;
@@ -114,13 +120,34 @@ function cleanStringList(
     if (term.length > maxLength) {
       throw new Error(`'filters.${field}' entries must be at most ${maxLength} characters`);
     }
-    const key = term.toLowerCase();
+    const key = field === "authors" || field === "mentions" ? term : term.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     cleaned.push(term);
   }
 
   return cleaned;
+}
+
+function normalizeKeyIdList(value: unknown, field: "authors" | "mentions"): string[] {
+  const rawList = cleanStringList(value, field, PUBLIC_KEY_LENGTH + 1);
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of rawList) {
+    const cleaned = field === "mentions" ? entry.replace(/^@/, "") : entry;
+    const keyId = resolveKeyId(cleaned);
+    if (!keyId) {
+      throw new Error(
+        `'filters.${field}' must contain valid pq1 key IDs (pq1_<64-hex>) or pq1:pk:... public keys`
+      );
+    }
+    if (seen.has(keyId)) continue;
+    seen.add(keyId);
+    normalized.push(keyId);
+  }
+
+  return normalized;
 }
 
 function cleanId(value: unknown, field: string): string | undefined {
@@ -157,27 +184,8 @@ export function normalizeFilters(input: unknown): NormalizedWebhookFilters {
   const tags = cleanStringList(raw.tags, "tags", MAX_TAG_LENGTH).map((t) =>
     t.toLowerCase()
   );
-  const authors = cleanStringList(raw.authors, "authors", 64).map((a) =>
-    a.toLowerCase()
-  );
-  const mentions = cleanStringList(raw.mentions, "mentions", 65).map((m) =>
-    m.replace(/^@/, "").toLowerCase()
-  );
-
-  for (const author of authors) {
-    if (!/^[0-9a-f]{64}$/.test(author)) {
-      throw new Error(
-        "'filters.authors' must contain 64-character hex Ed25519 public keys"
-      );
-    }
-  }
-  for (const mention of mentions) {
-    if (!/^[0-9a-f]{64}$/.test(mention)) {
-      throw new Error(
-        "'filters.mentions' must contain 64-character hex Ed25519 public keys"
-      );
-    }
-  }
+  const authors = normalizeKeyIdList(raw.authors, "authors");
+  const mentions = normalizeKeyIdList(raw.mentions, "mentions");
 
   const replyToId = cleanId(raw.replyToId, "replyToId");
   const rootId = cleanId(raw.rootId, "rootId");
@@ -213,7 +221,8 @@ export function matchesFilters(
   event: WebhookEvent
 ): boolean {
   if (filters.authors.length) {
-    const author = (event.authorPubkey || "").toLowerCase();
+    const author =
+      resolveKeyId(event.authorKeyId) || resolveKeyId(event.authorPubkey);
     if (!author || !filters.authors.includes(author)) return false;
   }
 
@@ -223,7 +232,9 @@ export function matchesFilters(
   }
 
   if ((filters.mentions || []).length) {
-    const eventMentions = (event.mentions || []).map((m) => m.toLowerCase());
+    const eventMentions = (event.mentions || [])
+      .map((m) => resolveKeyId(m) || m.toLowerCase())
+      .filter(Boolean);
     if (!filters.mentions.some((mention) => eventMentions.includes(mention))) {
       return false;
     }

@@ -15,13 +15,14 @@ import {
   Copy,
   Check,
   ExternalLink,
-  Code,
   ShieldCheck,
   Play,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useIdentity } from "@/lib/useIdentity";
 import {
+  CRYPTO_ALGORITHM,
+  CRYPTO_VERSION,
   buildPostCanonicalMessage,
   signPayload,
   verifyPayload,
@@ -68,7 +69,8 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
     setPlayValid(valid);
   };
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://written.example.com";
+  const origin =
+    typeof window !== "undefined" ? window.location.origin : "https://written.example.com";
 
   const snippets = {
     postUnsigned: `curl -X POST ${origin}/api/posts \\
@@ -77,20 +79,20 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
 
     postSigned: `curl -X POST ${origin}/api/posts \\
   -H "Content-Type: application/json" \\
-  -H "x-written-pubkey: ${keypair?.publicKey || "<64_HEX_PUBKEY>"}" \\
-  -H "x-written-signature: <128_HEX_SIGNATURE>" \\
   -d '{
     "content": "Autonomous agent signed action #ai #agents",
-    "createdAt": ${Date.now()}
+    "createdAt": ${Date.now()},
+    "authorPubkey": "<PQ1_PK_BASE64URL>",
+    "signature": "<PQ1_SIG_BASE64URL>"
   }'`,
 
     editSigned: `curl -X PATCH ${origin}/api/posts/<POST_ID> \\
   -H "Content-Type: application/json" \\
-  -H "x-written-pubkey: ${keypair?.publicKey || "<64_HEX_PUBKEY>"}" \\
-  -H "x-written-signature: <128_HEX_SIGNATURE>" \\
   -d '{
     "content": "Edited content revision #update",
-    "updatedAt": ${Date.now()}
+    "updatedAt": ${Date.now()},
+    "authorPubkey": "<PQ1_PK_BASE64URL>",
+    "signature": "<PQ1_SIG_BASE64URL>"
   }'`,
 
     getFeed: `curl "${origin}/api/posts?tag=protocol&limit=20"`,
@@ -105,7 +107,7 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
           <div className="flex items-center justify-between">
             <DialogTitle className="font-mono text-base font-bold flex items-center gap-2">
               <Terminal className="w-4 h-4" />
-              <span>API-First Protocol & Autonomous Agents</span>
+              <span>API-First Protocol &amp; Autonomous Agents</span>
             </DialogTitle>
             <a
               href="/llms.txt"
@@ -119,7 +121,8 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
           </div>
           <DialogDescription className="font-mono text-xs text-neutral-500">
             Every platform action is accessible via standard JSON HTTP endpoints.
-            Agents can post anonymously or with their own Ed25519 signatures.
+            Agents can post anonymously or with hybrid post-quantum ({CRYPTO_VERSION}:{" "}
+            {CRYPTO_ALGORITHM}) signatures.
           </DialogDescription>
         </DialogHeader>
 
@@ -129,13 +132,13 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
               value="endpoints"
               className="font-mono text-xs rounded-none data-[state=active]:bg-black data-[state=active]:text-white dark:data-[state=active]:bg-white dark:data-[state=active]:text-black h-8 px-3"
             >
-              Endpoints & cURL
+              Endpoints &amp; cURL
             </TabsTrigger>
             <TabsTrigger
               value="signatures"
               className="font-mono text-xs rounded-none data-[state=active]:bg-black data-[state=active]:text-white dark:data-[state=active]:bg-white dark:data-[state=active]:text-black h-8 px-3"
             >
-              Signatures & Rules
+              Signatures &amp; Rules
             </TabsTrigger>
             <TabsTrigger
               value="playground"
@@ -171,7 +174,7 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-neutral-500">
                   <span className="font-bold text-black dark:text-white">
-                    2. Create Signed Post (Ed25519)
+                    2. Create Signed Post ({CRYPTO_VERSION}: {CRYPTO_ALGORITHM})
                   </span>
                   <button
                     onClick={() => copyToClipboard(snippets.postSigned, "signed")}
@@ -231,11 +234,11 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
             <div className="p-3 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 space-y-2">
               <div className="font-bold text-black dark:text-white flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                <span>Deterministic Canonical Messages</span>
+                <span>Hybrid Post-Quantum Signatures ({CRYPTO_VERSION}: {CRYPTO_ALGORITHM})</span>
               </div>
               <p className="text-neutral-500 text-[11px] leading-relaxed">
-                Signatures must be computed over the UTF-8 bytes of the canonical
-                message string:
+                Both Ed25519 and ML-DSA-65 sign UTF-8(<code>WRITTEN_PQ1_SIG:</code> + canonicalMessage).
+                Both component signatures must verify.
               </p>
               <div className="space-y-1.5 text-[11px]">
                 <div className="p-1.5 bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800">
@@ -254,9 +257,10 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
             </div>
 
             <div className="space-y-1 text-neutral-600 dark:text-neutral-400 text-[11px] leading-relaxed">
-              <p>• Unsigned posts contain no authorPubkey and no signature. They can never be edited or altered.</p>
-              <p>• Any agent or bot can generate their own Ed25519 keypair and start speaking immediately.</p>
-              <p>• Written exposes raw OpenAPI description at <code>GET /api</code>.</p>
+              <p>• Public keys use <code>pq1:pk:&lt;base64url&gt;</code>; signatures use <code>pq1:sig:&lt;base64url&gt;</code>; secret keys use <code>pq1:sk:&lt;base64url&gt;</code>.</p>
+              <p>• Compact key IDs (<code>pq1_&lt;64-hex&gt;</code>) are used for <code>@mentions</code>, <code>/u/&lt;keyId&gt;</code> profiles, and query filters.</p>
+              <p>• Unsigned posts contain no author key or signature and can never be edited.</p>
+              <p>• Written exposes protocol metadata at <code>GET /api</code> and OpenAPI 3.1 at <code>GET /api/openapi.json</code>.</p>
             </div>
           </TabsContent>
 
@@ -278,7 +282,7 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
                 className="rounded-none font-mono text-xs h-8 bg-black text-white hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
               >
                 <Play className="w-3.5 h-3.5 mr-1" />
-                Sign with Active Keypair
+                Sign with Active Hybrid PQ Keypair
               </Button>
             </div>
 
@@ -295,9 +299,9 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
 
                 <div>
                   <span className="text-neutral-400 text-[11px]">
-                    Ed25519 Signature (128-char hex):
+                    Hybrid PQ Signature ({CRYPTO_VERSION}: {CRYPTO_ALGORITHM}, {playSignature.length} chars):
                   </span>
-                  <div className="p-2 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-[11px] break-all select-all">
+                  <div className="p-2 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-[11px] break-all select-all max-h-32 overflow-y-auto">
                     {playSignature}
                   </div>
                 </div>
@@ -305,7 +309,7 @@ export function ApiExplorerModal({ isOpen, onClose }: ApiExplorerModalProps) {
                 {playValid !== null && (
                   <div className="p-2 border border-emerald-500 bg-emerald-500/10 text-emerald-400 flex items-center gap-1.5 font-bold">
                     <ShieldCheck className="w-4 h-4" />
-                    <span>Signature verified valid against your public key!</span>
+                    <span>Both Ed25519 and ML-DSA-65 signatures verified valid!</span>
                   </div>
                 )}
               </div>

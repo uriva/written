@@ -48,7 +48,7 @@ export async function POST(
         {
           success: false,
           error:
-            "Voting requires an Ed25519 public key and signature over WRITTEN_VOTE:{postId}:{value}:{updatedAt}",
+            "Voting requires a pq1 hybrid post-quantum public key and signature over WRITTEN_VOTE:{postId}:{value}:{updatedAt}",
         },
         { status: 401 }
       );

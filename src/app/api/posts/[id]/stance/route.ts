@@ -48,7 +48,7 @@ export async function POST(
         {
           success: false,
           error:
-            "Public support/objection requires an Ed25519 public key and signature over WRITTEN_STANCE:{postId}:{stance}:{updatedAt}",
+            "Public support/objection requires a pq1 hybrid post-quantum public key and signature over WRITTEN_STANCE:{postId}:{stance}:{updatedAt}",
         },
         { status: 401 }
       );

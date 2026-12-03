@@ -13,11 +13,11 @@ import {
   verifyPayload,
 } from "../src/lib/crypto.ts";
 
-const ALICE = "a".repeat(64);
-const BOB = "b".repeat(64);
-const CAROL = "c".repeat(64);
+const ALICE = `pq1_${"a".repeat(64)}`;
+const BOB = `pq1_${"b".repeat(64)}`;
+const CAROL = `pq1_${"c".repeat(64)}`;
 
-test("buildVoteCanonicalMessage and buildStanceCanonicalMessage Ed25519 signature verification", () => {
+test("buildVoteCanonicalMessage and buildStanceCanonicalMessage hybrid PQ signature verification", () => {
   const kp = generateKeyPair();
   const msg = buildVoteCanonicalMessage({
     postId: "post-123",
@@ -89,7 +89,7 @@ test("multi-hop signed random walk: A -> p1 -> B -> p3 -> C -> p5 discovers p5 d
 
 test("spam network isolation: disconnected botnet gets 0 walk hits, and 1 downvote flips botnet posts negative", () => {
   const bots = Array.from({ length: 50 }, (_, i) =>
-    (i + 100).toString(16).padStart(64, "0")
+    `pq1_${(i + 100).toString(16).padStart(64, "0")}`
   );
   const votes: VoteEdge[] = [
     { postId: "good-1", voterPubkey: ALICE, value: 1 },
@@ -142,7 +142,7 @@ test("spam network isolation: disconnected botnet gets 0 walk hits, and 1 downvo
 });
 
 test("author edges in graph: new zero-vote posts from liked authors rank positive, and from downvoted authors rank negative", () => {
-  const SPAM_AUTHOR = "9".repeat(64);
+  const SPAM_AUTHOR = `pq1_${"9".repeat(64)}`;
   const votes: VoteEdge[] = [
     // Alice upvoted Bob's first post
     { postId: "bob-post-1", voterPubkey: ALICE, value: 1 },

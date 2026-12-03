@@ -1,3 +1,5 @@
+import { KEY_ID_PREFIX, resolveKeyId } from "./crypto.ts";
+
 const ADJECTIVES = [
   "Swift",
   "Bright",
@@ -36,11 +38,14 @@ const NOUNS = [
   "Pioneer",
 ];
 
-export function pubkeyToFriendlyName(pubkey?: string | null): string {
-  if (!pubkey) return "Anonymous";
-  const clean = pubkey.trim().toLowerCase().replace(/^0x/, "");
+export function pubkeyToFriendlyName(pubkeyOrKeyId?: string | null): string {
+  if (!pubkeyOrKeyId) return "Anonymous";
+  const resolved = resolveKeyId(pubkeyOrKeyId);
+  const clean = resolved
+    ? resolved.slice(KEY_ID_PREFIX.length)
+    : pubkeyOrKeyId.trim().toLowerCase().replace(/^pq1_/, "");
   if (!clean || clean.length < 8) return "User";
-  
+
   let num = 0;
   for (let i = 0; i < Math.min(clean.length, 16); i++) {
     num = (num * 33 + clean.charCodeAt(i)) >>> 0;

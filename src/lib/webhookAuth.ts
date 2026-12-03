@@ -1,7 +1,9 @@
 import type { NextRequest } from "next/server";
 import {
   buildWebhookCanonicalMessage,
+  getKeyId,
   isValidPubkey,
+  isValidSignature,
   verifyPayload,
 } from "./crypto";
 
@@ -19,6 +21,7 @@ export type WebhookAction =
 
 export interface AuthSuccess {
   ok: true;
+  keyId: string;
   pubkey: string;
   timestamp: number;
 }
@@ -41,7 +44,8 @@ function failure(status: number, error: string): AuthFailure {
  * Credentials may be supplied in the JSON body or as headers:
  *   x-written-pubkey, x-written-signature, x-written-timestamp
  *
- * The signature covers: WRITTEN_WEBHOOK:{action}:{target}:{timestamp}
+ * The hybrid PQ (Ed25519 + ML-DSA-65) signature covers:
+ *   WRITTEN_WEBHOOK:{action}:{target}:{timestamp}
  */
 export function authenticateWebhookRequest(
   req: NextRequest,
@@ -54,16 +58,12 @@ export function authenticateWebhookRequest(
     typeof body?.signature === "string" ? body.signature : undefined;
   const bodyTimestamp = body?.timestamp;
 
-  const pubkey = (bodyPubkey || req.headers.get("x-written-pubkey") || "")
-    .trim()
-    .toLowerCase();
+  const pubkey = (bodyPubkey || req.headers.get("x-written-pubkey") || "").trim();
   const signature = (
     bodySignature ||
     req.headers.get("x-written-signature") ||
     ""
-  )
-    .trim()
-    .toLowerCase();
+  ).trim();
 
   const rawTimestamp = bodyTimestamp ?? req.headers.get("x-written-timestamp");
   const timestamp = Number(rawTimestamp);
@@ -71,14 +71,14 @@ export function authenticateWebhookRequest(
   if (!isValidPubkey(pubkey)) {
     return failure(
       401,
-      "A valid 64-char hex public key is required ('pubkey' body field or X-Written-Pubkey header)"
+      "A valid pq1 hybrid public key (pq1:pk:...) is required ('pubkey' body field or X-Written-Pubkey header)"
     );
   }
 
-  if (!signature) {
+  if (!isValidSignature(signature)) {
     return failure(
       401,
-      "An Ed25519 signature is required ('signature' body field or X-Written-Signature header)"
+      "A valid pq1 hybrid signature (pq1:sig:...) is required ('signature' body field or X-Written-Signature header)"
     );
   }
 
@@ -96,16 +96,16 @@ export function authenticateWebhookRequest(
     );
   }
 
-  if (!target || target.length > 2048) {
+  if (!target || target.length > 4096) {
     return failure(400, "Invalid signature target");
   }
 
   const message = buildWebhookCanonicalMessage({ action, target, timestamp });
   if (!verifyPayload(signature, message, pubkey)) {
-    return failure(401, "Invalid signature for this webhook action");
+    return failure(401, "Invalid hybrid PQ signature for this webhook action");
   }
 
-  return { ok: true, pubkey, timestamp };
+  return { ok: true, keyId: getKeyId(pubkey), pubkey, timestamp };
 }
 
 export function parseFiltersField(value: unknown): unknown {

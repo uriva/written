@@ -13,14 +13,13 @@ import {
   Key,
   Copy,
   Check,
-  Eye,
-  EyeOff,
   RefreshCw,
   Upload,
   Webhook,
+  ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
-import { formatShortKey } from "@/lib/crypto";
+import { CRYPTO_ALGORITHM, CRYPTO_VERSION, formatShortKey } from "@/lib/crypto";
 import { WebhooksPanel } from "@/components/WebhooksPanel";
 
 interface SettingsModalProps {
@@ -31,18 +30,27 @@ interface SettingsModalProps {
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const { keypair, generateNewKey, importPrivateKey } = useIdentity();
 
+  const [copiedKeyId, setCopiedKeyId] = useState(false);
   const [copiedPubkey, setCopiedPubkey] = useState(false);
   const [copiedPrivkey, setCopiedPrivkey] = useState(false);
 
   // Import form state
-  const [importKeyHex, setImportKeyHex] = useState("");
+  const [importKeyText, setImportKeyText] = useState("");
   const [showImportForm, setShowImportForm] = useState(false);
+
+  const handleCopyKeyId = () => {
+    if (!keypair?.keyId) return;
+    navigator.clipboard.writeText(keypair.keyId);
+    setCopiedKeyId(true);
+    toast.success("Key ID copied");
+    setTimeout(() => setCopiedKeyId(false), 2000);
+  };
 
   const handleCopyPubkey = () => {
     if (!keypair?.publicKey) return;
     navigator.clipboard.writeText(keypair.publicKey);
     setCopiedPubkey(true);
-    toast.success("Public key copied");
+    toast.success("Hybrid public key copied");
     setTimeout(() => setCopiedPubkey(false), 2000);
   };
 
@@ -50,22 +58,22 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     if (!keypair?.privateKey) return;
     navigator.clipboard.writeText(keypair.privateKey);
     setCopiedPrivkey(true);
-    toast.success("Private key copied");
+    toast.success("Secret key copied");
     setTimeout(() => setCopiedPrivkey(false), 2000);
   };
 
   const handleGenerateNew = () => {
-    if (confirm("Generate a new keypair?")) {
+    if (confirm("Generate a new hybrid post-quantum keypair?")) {
       generateNewKey();
     }
   };
 
   const handleImportSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!importKeyHex.trim()) return;
-    const ok = importPrivateKey(importKeyHex.trim());
+    if (!importKeyText.trim()) return;
+    const ok = importPrivateKey(importKeyText.trim());
     if (ok) {
-      setImportKeyHex("");
+      setImportKeyText("");
       setShowImportForm(false);
     }
   };
@@ -84,8 +92,11 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           {/* Active Keypair Section */}
           <section className="space-y-3">
             <div className="flex items-center justify-between border-b border-neutral-100 dark:border-neutral-900 pb-1.5">
-              <span className="font-mono text-xs font-bold uppercase text-neutral-500">
-                Keypair
+              <span className="font-mono text-xs font-bold uppercase text-neutral-500 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                <span>
+                  Keypair ({CRYPTO_VERSION} · {CRYPTO_ALGORITHM})
+                </span>
               </span>
               <div className="flex items-center gap-1">
                 <Button
@@ -109,32 +120,72 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               </div>
             </div>
 
-            {/* Public Key */}
-            <div className="flex items-center justify-between p-3 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-sm">
+            {/* Key ID (compact fingerprint for mentions & profile URLs) */}
+            <div className="flex items-center justify-between gap-3 p-3 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-sm">
+              <div className="min-w-0">
+                <span className="font-medium text-black dark:text-white">Key ID</span>
+                <p className="text-xs text-neutral-500">
+                  Compact handle for @mentions &amp; profile URLs
+                </p>
+                {keypair?.keyId && (
+                  <p className="font-mono text-[11px] text-neutral-400 mt-0.5 truncate">
+                    {formatShortKey(keypair.keyId)}
+                  </p>
+                )}
+              </div>
+              <button
+                onClick={handleCopyKeyId}
+                className="text-xs border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 hover:border-black dark:hover:border-white transition-colors flex items-center gap-1 font-medium shrink-0"
+              >
+                {copiedKeyId ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedKeyId ? "Copied" : "Copy ID"}</span>
+              </button>
+            </div>
+
+            {/* Full Hybrid Public Key */}
+            <div className="flex items-center justify-between gap-3 p-3 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-sm">
               <div>
-                <span className="font-medium text-black dark:text-white">Public Key</span>
-                <p className="text-xs text-neutral-500">Your cryptographic author identity</p>
+                <span className="font-medium text-black dark:text-white">
+                  Hybrid Public Key
+                </span>
+                <p className="text-xs text-neutral-500">
+                  Full Ed25519 + ML-DSA-65 verification key (pq1:pk:…)
+                </p>
               </div>
               <button
                 onClick={handleCopyPubkey}
-                className="text-xs border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 hover:border-black dark:hover:border-white transition-colors flex items-center gap-1 font-medium"
+                className="text-xs border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 hover:border-black dark:hover:border-white transition-colors flex items-center gap-1 font-medium shrink-0"
               >
-                {copiedPubkey ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedPubkey ? "Copied" : "Copy"}</span>
+                {copiedPubkey ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedPubkey ? "Copied" : "Copy Key"}</span>
               </button>
             </div>
 
             {/* Secret Key */}
-            <div className="flex items-center justify-between p-3 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-sm">
+            <div className="flex items-center justify-between gap-3 p-3 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-sm">
               <div>
                 <span className="font-medium text-black dark:text-white">Secret Key</span>
-                <p className="text-xs text-neutral-500">Keep this safe. Used to sign and edit your posts.</p>
+                <p className="text-xs text-neutral-500">
+                  Keep this safe (pq1:sk:…). Used to sign and edit your posts.
+                </p>
               </div>
               <button
                 onClick={handleCopyPrivkey}
-                className="text-xs border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 hover:border-black dark:hover:border-white transition-colors flex items-center gap-1 font-medium"
+                className="text-xs border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 hover:border-black dark:hover:border-white transition-colors flex items-center gap-1 font-medium shrink-0"
               >
-                {copiedPrivkey ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedPrivkey ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
                 <span>{copiedPrivkey ? "Copied" : "Copy Secret"}</span>
               </button>
             </div>
@@ -147,13 +198,13 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               className="p-3 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 space-y-2 animate-fadeIn"
             >
               <div className="font-mono text-xs font-bold text-neutral-700 dark:text-neutral-300">
-                Import Private Key (Hex)
+                Import Secret Key (pq1:sk:...)
               </div>
               <input
                 type="text"
-                value={importKeyHex}
-                onChange={(e) => setImportKeyHex(e.target.value)}
-                placeholder="Paste 64-character secret key..."
+                value={importKeyText}
+                onChange={(e) => setImportKeyText(e.target.value)}
+                placeholder="Paste pq1:sk:... secret key (93 characters)..."
                 className="w-full bg-white dark:bg-black border border-neutral-300 dark:border-neutral-700 p-2 font-mono text-xs focus:outline-none focus:border-black dark:focus:border-white text-black dark:text-white"
               />
               <div className="flex justify-end gap-2">
@@ -187,7 +238,6 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             </div>
             <WebhooksPanel />
           </section>
-
         </div>
       </DialogContent>
     </Dialog>
