@@ -27,7 +27,7 @@ function isAuthorized(req: NextRequest): boolean {
 /**
  * Retry pending webhook deliveries.
  *
- * Call from Vercel Cron, GitHub Actions, or any scheduler:
+ * Call from Vercel Cron or any external scheduler:
  *   curl -X POST https://<host>/api/cron/webhooks -H "Authorization: Bearer $CRON_SECRET"
  */
 async function handle(req: NextRequest) {

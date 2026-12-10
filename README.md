@@ -83,9 +83,7 @@ npm run db:studio    # inspect the database
 
 4. Apply migrations once from your machine or CI:
    `DATABASE_URL=... npm run db:migrate`.
-5. Deploy. `vercel.json` registers a daily retry sweep; for faster retries add the
-   `WRITTEN_SITE_URL` repo variable and `CRON_SECRET` repo secret so
-   `.github/workflows/webhook-retries.yml` can call the endpoint every 10 minutes.
+5. Deploy. `vercel.json` registers a daily webhook retry sweep via Vercel Cron.
 
 Builds succeed without a database; requests fail with a clear error until
 `DATABASE_URL` is configured. The connection pool is created lazily at request
