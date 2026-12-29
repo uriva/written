@@ -773,24 +773,22 @@ export async function upsertProfileServer(input: ProfileInput): Promise<ProfileD
   const bio = (input.bio || "").trim();
   const avatar = (input.avatar || "").trim();
   const updatedAt = input.updatedAt || Date.now();
-  const signature = input.signature?.trim() ?? null;
+  const signature = (input.signature || "").trim();
 
-  if (signature) {
-    if (!isValidSignature(signature)) {
-      throw new Error(
-        "Invalid hybrid post-quantum signature format (expected pq1:sig:<base64url>)"
-      );
-    }
-    const canonicalMsg = buildProfileCanonicalMessage({
-      pubkey,
-      name,
-      bio,
-      avatar,
-      updatedAt,
-    });
-    if (!verifyPayload(signature, canonicalMsg, pubkey)) {
-      throw new Error("Hybrid PQ cryptographic signature verification failed for profile update");
-    }
+  if (!isValidSignature(signature)) {
+    throw new Error(
+      "A valid hybrid post-quantum signature (pq1:sig:...) is required to update a profile"
+    );
+  }
+  const canonicalMsg = buildProfileCanonicalMessage({
+    pubkey,
+    name,
+    bio,
+    avatar,
+    updatedAt,
+  });
+  if (!verifyPayload(signature, canonicalMsg, pubkey)) {
+    throw new Error("Hybrid PQ cryptographic signature verification failed for profile update");
   }
 
   const values = {

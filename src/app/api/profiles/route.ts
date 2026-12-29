@@ -39,6 +39,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!signature) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Updating a profile requires a pq1 hybrid post-quantum signature ('signature' field or 'X-Written-Signature' header)",
+        },
+        { status: 401 }
+      );
+    }
+
     const profile = await upsertProfileServer({
       pubkey,
       name,
@@ -70,9 +81,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, profile });
   } catch (error: any) {
+    const message = error.message || "Failed to update profile";
     return NextResponse.json(
-      { success: false, error: error.message || "Failed to update profile" },
-      { status: 400 }
+      { success: false, error: message },
+      { status: message.includes("signature") ? 401 : 400 }
     );
   }
 }
